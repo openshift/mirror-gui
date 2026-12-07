@@ -46,6 +46,7 @@ const fake = await vi.hoisted(async () => {
 });
 
 import { getTestApp } from './helpers/testApp.js';
+import { UI_REQUEST_HEADER } from '../uiRequestHeader.js';
 import { __routeTestHooks } from '../../server/index.js';
 
 const ALL_VERSIONS = ['4.16', '4.17', '4.18', '4.19', '4.20', '4.21', '4.22'];
@@ -64,7 +65,7 @@ describe('Catalog sync outcomes', () => {
 
   async function runSync(mode: string) {
     await fs.promises.writeFile(fake.modeFile, mode);
-    const started = await request.post('/api/catalogs/sync').send({ only: EXTERNAL_URL });
+    const started = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: EXTERNAL_URL });
     expect(started.status).toBe(200);
     for (let i = 0; i < 100; i++) {
       const res = await request.get('/api/catalogs/sync/status');
@@ -135,7 +136,7 @@ describe('Catalog sync outcomes', () => {
     await fs.promises.rm(runtimeDir(), { recursive: true, force: true });
     await fs.promises.writeFile(runtimeDir(), 'not a directory');
     try {
-      const res = await request.post('/api/catalogs/sync').send({ only: EXTERNAL_URL });
+      const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: EXTERNAL_URL });
       expect(res.status).toBe(500);
       expect(res.body.error).toMatch(/Could not read existing catalog data/);
     } finally {
@@ -150,7 +151,7 @@ describe('Catalog sync outcomes', () => {
       await fs.promises.rm(runtimeDir(), { recursive: true, force: true });
       await fs.promises.chmod(storageDir(), 0o500);
       try {
-        const res = await request.post('/api/catalogs/sync').send({ only: EXTERNAL_URL });
+        const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: EXTERNAL_URL });
         expect(res.status).toBe(500);
         expect(res.body.error).toMatch(/Could not prepare catalog data for sync/);
       } finally {
@@ -194,7 +195,7 @@ describe('Catalog sync outcomes', () => {
 
   it('never lets a settings update and a sync start overlap', async () => {
     const { first, second } = await withHeldSettingsSave(() =>
-      request.post('/api/catalogs/sync').send({ only: EXTERNAL_URL }),
+      request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: EXTERNAL_URL }),
     );
     expect(first.status).toBe(200);
     expect(second.status).toBe(409);
