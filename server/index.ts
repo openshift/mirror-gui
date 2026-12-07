@@ -1374,6 +1374,9 @@ async function refreshRuntimeCatalogData(): Promise<void> {
     }
   } catch (error: unknown) {
     console.warn('Could not refresh runtime catalog data from the built-in snapshot:', error);
+    // The refresh may have failed after publishing the new data (for example during cleanup),
+    // so cached data can be stale; a reset only costs a reload.
+    resetCatalogCaches();
   }
 }
 
