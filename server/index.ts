@@ -16,6 +16,7 @@ import {
   builtinCatalogSyncedSince,
   refreshSeededCatalogData,
   seedRuntimeCatalogData,
+  writeJsonAtomic,
 } from './catalogSeed.js';
 import {
   type CatalogSettings,
@@ -561,18 +562,27 @@ async function getSystemHealth(): Promise<string> {
 }
 
 let preFetchedCatalogData: PreFetchedCatalogData | null = null;
+// Advanced by resetCatalogCaches, so a load that started before a reset does not publish stale data.
+let catalogDataGeneration = 0;
 let catalogSettingsCache: CatalogSettings | null = null;
 // Set when the settings file was unusable and defaults are in effect; shown in the Settings UI.
 let catalogSettingsWarning: string | null = null;
 
 async function getCatalogSettings(): Promise<CatalogSettings> {
-  if (!catalogSettingsCache) {
-    catalogSettingsWarning = null;
-    catalogSettingsCache = await readCatalogSettings(STORAGE_DIR, (message) => {
-      catalogSettingsWarning = message;
-    });
+  if (catalogSettingsCache) {
+    return catalogSettingsCache;
   }
-  return catalogSettingsCache;
+  let warning: string | null = null;
+  const settings = await readCatalogSettings(STORAGE_DIR, (message) => {
+    warning = message;
+  });
+  // A settings save that finished while this read was pending is newer; never overwrite it.
+  if (catalogSettingsCache) {
+    return catalogSettingsCache;
+  }
+  catalogSettingsWarning = warning;
+  catalogSettingsCache = settings;
+  return settings;
 }
 
 const RUNTIME_CATALOG_DIR = path.join(STORAGE_DIR, 'catalog-data');
@@ -595,13 +605,15 @@ async function loadPreFetchedCatalogData(): Promise<PreFetchedCatalogData | null
     return preFetchedCatalogData;
   }
 
+  const generation = catalogDataGeneration;
   try {
     const catalogDir = await resolveCatalogDataDir();
     const catalogIndexPath = path.join(catalogDir, 'catalog-index.json');
     const catalogIndex = JSON.parse(await fsp.readFile(catalogIndexPath, 'utf8'));
     catalogIndex.catalogs = filterVisibleCatalogs(catalogIndex.catalogs, await getCatalogSettings());
 
-    preFetchedCatalogData = {
+    // Built locally and published at the end, so a cache reset during the load cannot break it.
+    const data: PreFetchedCatalogData = {
       index: catalogIndex,
       operators: {},
       channels: {},
@@ -614,12 +626,12 @@ async function loadPreFetchedCatalogData(): Promise<PreFetchedCatalogData | null
       try {
         const operators: OperatorEntry[] = JSON.parse(await fsp.readFile(operatorsPath, 'utf8'));
         const key = `${catalog.catalog_type}:${catalog.ocp_version}`;
-        preFetchedCatalogData.operators[key] = operators;
+        data.operators[key] = operators;
         totalOperators += operators.length;
 
         operators.forEach((operator: OperatorEntry) => {
           const channelKey = `${operator.name}:${catalog.catalog_type}:${catalog.ocp_version}`;
-          preFetchedCatalogData!.channels[channelKey] = operator.channels || [];
+          data.channels[channelKey] = operator.channels || [];
         });
 
         console.log(`Loaded ${operators.length} operators for ${key}`);
@@ -628,8 +640,13 @@ async function loadPreFetchedCatalogData(): Promise<PreFetchedCatalogData | null
       }
     }
 
+    if (generation !== catalogDataGeneration) {
+      // The caches were reset while loading (settings saved, sync finished); load the new state.
+      return loadPreFetchedCatalogData();
+    }
     console.log(`Pre-fetched catalog data loaded successfully with ${totalOperators} total operators`);
-    return preFetchedCatalogData;
+    preFetchedCatalogData = data;
+    return data;
   } catch (error: unknown) {
     console.error('Error loading pre-fetched catalog data:', error);
     return null;
@@ -1361,6 +1378,7 @@ async function refreshRuntimeCatalogData(): Promise<void> {
 }
 
 function resetCatalogCaches(): void {
+  catalogDataGeneration++;
   preFetchedCatalogData = null;
   dependenciesDataCache = null;
   operatorCache.catalogs = [];
@@ -1485,7 +1503,8 @@ async function pruneRemovedCatalogData(removed: ExternalCatalog[]): Promise<stri
       (entry: { catalog_type: string; catalog_url?: string }) =>
         !removed.some((c) => c.name === entry.catalog_type && c.url === entry.catalog_url),
     );
-    await fsp.writeFile(indexPath, JSON.stringify(index, null, 2));
+    // Atomic, so a concurrent catalog GET never reads a truncated index.
+    await writeJsonAtomic(indexPath, index);
   } catch (error: unknown) {
     // No runtime index yet means there is nothing to prune; anything else is a real problem.
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -2763,6 +2782,11 @@ app.get('/api/catalogs/sync/status', async (_req: Request, res: Response) => {
 });
 
 app.delete('/api/catalogs/sync/data', async (_req: Request, res: Response) => {
+  // A running sync (including its seeding copy) writes into the directory this would empty.
+  if (isCatalogSyncRunning()) {
+    res.status(409).json({ error: 'Catalog sync is running. Clear synced data after it finishes.' });
+    return;
+  }
   try {
     const runtimeIndex = path.join(RUNTIME_CATALOG_DIR, 'catalog-index.json');
     try {
@@ -2778,12 +2802,7 @@ app.delete('/api/catalogs/sync/data', async (_req: Request, res: Response) => {
       await fsp.rm(entryPath, { recursive: true, force: true });
     }
 
-    preFetchedCatalogData = null;
-    dependenciesDataCache = null;
-    operatorCache.catalogs = [];
-    operatorCache.operators = {};
-    operatorCache.channels = {};
-    operatorCache.lastUpdate = null;
+    resetCatalogCaches();
     catalogSyncState.diff = [];
     catalogSyncState.logs = [];
     catalogSyncState.lastSyncTime = null;
