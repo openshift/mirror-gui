@@ -28,6 +28,7 @@ const fake = await vi.hoisted(async () => {
 });
 
 import { getTestApp } from './helpers/testApp.js';
+import { UI_REQUEST_HEADER } from '../uiRequestHeader.js';
 
 const DATAPOWER_URL = 'icr.io/cpopen/datapower-operator-catalog:latest';
 const ALL_VERSIONS = ['4.16', '4.17', '4.18', '4.19', '4.20', '4.21', '4.22'];
@@ -63,14 +64,14 @@ describe('Catalog sync endpoint with settings and single sources', () => {
   });
 
   it('rejects an only value that is not a configured external catalog', async () => {
-    const res = await request.post('/api/catalogs/sync').send({ only: 'icr.io/not/configured:latest' });
+    const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: 'icr.io/not/configured:latest' });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/not a configured/i);
     expect(res.body.error).not.toMatch(/pull secret/i);
   });
 
   it('still requires a pull secret for a full sync', async () => {
-    const res = await request.post('/api/catalogs/sync');
+    const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1');
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/pull secret not configured/i);
   });
@@ -78,7 +79,7 @@ describe('Catalog sync endpoint with settings and single sources', () => {
   it('syncs one external source without a pull secret and passes ONLY_CATALOG', async () => {
     expect((await configure(['4.21'], true)).status).toBe(200);
 
-    const res = await request.post('/api/catalogs/sync').send({ only: DATAPOWER_URL });
+    const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: DATAPOWER_URL });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('running');
 
@@ -95,7 +96,7 @@ describe('Catalog sync endpoint with settings and single sources', () => {
   it('seeds the runtime directory from built-in data before a single-source sync', async () => {
     await fs.promises.rm(runtimeDir(), { recursive: true, force: true });
 
-    const res = await request.post('/api/catalogs/sync').send({ only: DATAPOWER_URL });
+    const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: DATAPOWER_URL });
     expect(res.status).toBe(200);
     await waitForSyncEnd();
 
@@ -108,8 +109,8 @@ describe('Catalog sync endpoint with settings and single sources', () => {
     await fs.promises.rm(runtimeDir(), { recursive: true, force: true });
 
     const [a, b] = await Promise.all([
-      request.post('/api/catalogs/sync').send({ only: DATAPOWER_URL }),
-      request.post('/api/catalogs/sync').send({ only: DATAPOWER_URL }),
+      request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: DATAPOWER_URL }),
+      request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: DATAPOWER_URL }),
     ]);
     await waitForSyncEnd();
 
@@ -123,7 +124,7 @@ describe('Catalog sync endpoint with settings and single sources', () => {
     });
     expect((await configure(['4.22'], false)).status).toBe(200);
 
-    const res = await request.post('/api/catalogs/sync');
+    const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1');
     expect(res.status).toBe(200);
     await waitForSyncEnd();
 
@@ -138,7 +139,7 @@ describe('Catalog sync endpoint with settings and single sources', () => {
     });
     expect((await configure(['4.20', '4.21'], true)).status).toBe(200);
 
-    const res = await request.post('/api/catalogs/sync');
+    const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1');
     expect(res.status).toBe(200);
     const status = await request.get('/api/catalogs/sync/status');
     expect(status.body.totalCount).toBe(7);
@@ -151,7 +152,7 @@ describe('Catalog sync endpoint with settings and single sources', () => {
 
   it('reports non-version tags such as latest as the current catalog', async () => {
     await configure(['4.21'], true);
-    await request.post('/api/catalogs/sync').send({ only: DATAPOWER_URL });
+    await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: DATAPOWER_URL });
     let current: string | null = null;
     for (let i = 0; i < 20 && current === null; i++) {
       current = (await request.get('/api/catalogs/sync/status')).body.currentCatalog;
