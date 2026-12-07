@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   seedRuntimeCatalogData,
   refreshSeededCatalogData,
@@ -50,6 +50,7 @@ describe('seeded runtime catalog data', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await fs.promises.rm(root, { recursive: true, force: true });
   });
 
@@ -79,6 +80,48 @@ describe('seeded runtime catalog data', () => {
     expect(fs.existsSync(path.join(runtime, RH, 'v4.21'))).toBe(false);
     expect(await readJson(path.join(runtime, 'ext-catalog', 'latest', 'operators.json'))).toEqual([{ name: 'ext-op' }]);
     expect(await refreshSeededCatalogData(builtin, runtime)).toBe('current');
+  });
+
+  // A failed refresh must leave the old built-in catalogs readable, because the unchanged index
+  // still points at them; otherwise the UI shows missing or partial operator lists.
+  async function expectOldSnapshotIntact(): Promise<void> {
+    expect(await readJson(path.join(runtime, RH, 'v4.21', 'operators.json'))).toEqual([{ name: 'old-op' }]);
+    expect(fs.existsSync(path.join(runtime, RH, 'v4.22'))).toBe(false);
+    const index = await readJson(path.join(runtime, 'catalog-index.json'));
+    expect(index.catalogs.map((c: { ocp_version: string }) => c.ocp_version)).toContain('v4.21');
+    expect(await readJson(path.join(runtime, 'ext-catalog', 'latest', 'operators.json'))).toEqual([{ name: 'ext-op' }]);
+    expect(fs.readdirSync(runtime).filter((name) => name.startsWith('.refresh-'))).toEqual([]);
+  }
+
+  it('keeps the live snapshot when copying the new one fails', async () => {
+    await seedRuntimeCatalogData(builtin, runtime);
+    await addExternal();
+    await writeBuiltin('v4.22', ['new-op']);
+    vi.spyOn(fs.promises, 'cp').mockRejectedValueOnce(Object.assign(new Error('no space'), { code: 'ENOSPC' }));
+
+    await expect(refreshSeededCatalogData(builtin, runtime)).rejects.toThrow('no space');
+
+    await expectOldSnapshotIntact();
+    // The marker is unchanged, so the next start retries the refresh.
+    vi.restoreAllMocks();
+    expect(await refreshSeededCatalogData(builtin, runtime)).toBe('refreshed');
+  });
+
+  it('restores the previous snapshot when publishing the new one fails', async () => {
+    await seedRuntimeCatalogData(builtin, runtime);
+    await addExternal();
+    await writeBuiltin('v4.22', ['new-op']);
+    const realRename = fs.promises.rename;
+    vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+      if (String(from).includes('.refresh-staging')) {
+        throw Object.assign(new Error('I/O error'), { code: 'EIO' });
+      }
+      return realRename(from, to);
+    });
+
+    await expect(refreshSeededCatalogData(builtin, runtime)).rejects.toThrow('I/O error');
+
+    await expectOldSnapshotIntact();
   });
 
   it('never overwrites Red Hat data from a full sync, even with a newer snapshot', async () => {

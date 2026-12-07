@@ -933,7 +933,7 @@ A full sync fetches the Red Hat catalogs for every enabled OCP version (see [Cat
 
 Before any sync (full or single-source), if no runtime catalog data exists yet, the built-in snapshot is copied first so catalogs the sync skips stay browsable. If that copy fails, the request returns `500`.
 
-The copy is recorded in a `.seed.json` marker with a hash of the built-in snapshot. While no full sync has produced Red Hat data, a container upgrade that ships a newer snapshot refreshes the built-in catalogs in the runtime directory (at server start and when a sync starts); synced external catalogs are kept. After a full sync that updated at least one catalog, the runtime Red Hat data is never replaced by the snapshot. Runtime directories without a marker (created by older versions) are treated as already synced. "Clear synced data" (`DELETE /api/catalogs/sync/data`) removes everything, including synced external catalogs.
+The copy is recorded in a `.seed.json` marker with a hash of the built-in snapshot. While no full sync has produced Red Hat data, a container upgrade that ships a newer snapshot refreshes the built-in catalogs in the runtime directory (at server start and when a sync starts); synced external catalogs are kept. After a full sync that updated at least one built-in catalog, the runtime Red Hat data is never replaced by the snapshot. Runtime directories without a marker (created by older versions) are treated as already synced. "Clear synced data" (`DELETE /api/catalogs/sync/data`) removes everything, including synced external catalogs.
 
 **Request body (optional):**
 ```json
@@ -1001,6 +1001,8 @@ Clear runtime-synced catalog data and fall back to built-in catalog data baked i
   "operatorCount": 243
 }
 ```
+
+**Errors:** `409 { "error": "Catalog sync is running. Clear synced data after it finishes." }` while a catalog sync is running or starting (including the seeding copy).
 
 ## Error Codes
 

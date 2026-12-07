@@ -6,6 +6,9 @@ import { BUILTIN_CATALOG_TYPES } from './catalogSettings.js';
 const fsp = fs.promises;
 const INDEX_FILE = 'catalog-index.json';
 const MARKER_FILE = '.seed.json';
+// Scratch directories used while replacing the built-in catalogs during a refresh.
+const STAGING_DIR = '.refresh-staging';
+const PREVIOUS_DIR = '.refresh-previous';
 
 /**
  * Records where the runtime catalog directory came from. `builtinHash` identifies the built-in
@@ -41,7 +44,8 @@ export async function readSeedMarker(runtimeDir: string): Promise<SeedMarker | n
   }
 }
 
-async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
+/** Writes JSON to a temporary file next to `file`, then renames it over `file`, so readers never see a partial file. */
+export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
   const tempFile = `${file}.tmp`;
   await fsp.writeFile(tempFile, JSON.stringify(value, null, 2));
   await fsp.rename(tempFile, file);
@@ -73,33 +77,87 @@ export async function refreshSeededCatalogData(builtinDir: string, runtimeDir: s
   const builtinIndex: CatalogIndexFile = JSON.parse(await fsp.readFile(path.join(builtinDir, INDEX_FILE), 'utf8'));
   const runtimeIndex: CatalogIndexFile = JSON.parse(await fsp.readFile(path.join(runtimeDir, INDEX_FILE), 'utf8'));
 
-  for (const catalogType of BUILTIN_CATALOG_TYPES) {
-    const source = path.join(builtinDir, catalogType);
-    const target = path.join(runtimeDir, catalogType);
-    await fsp.rm(target, { recursive: true, force: true });
-    try {
-      await fsp.cp(source, target, { recursive: true });
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        throw error;
+  // Stage the whole new snapshot first, so a failed copy (ENOSPC, EIO) leaves the live data alone.
+  // Leftovers from an interrupted refresh are discarded; the marker hash still differs, so the
+  // refresh simply runs again.
+  const stagingDir = path.join(runtimeDir, STAGING_DIR);
+  const previousDir = path.join(runtimeDir, PREVIOUS_DIR);
+  await fsp.rm(stagingDir, { recursive: true, force: true });
+  await fsp.rm(previousDir, { recursive: true, force: true });
+  await fsp.mkdir(stagingDir, { recursive: true });
+  await fsp.mkdir(previousDir, { recursive: true });
+
+  // Types whose live directory was moved aside, and whether a staged replacement was moved in.
+  const published: { catalogType: string; hadPrevious: boolean; hasNew: boolean }[] = [];
+  try {
+    const staged = new Set<string>();
+    for (const catalogType of BUILTIN_CATALOG_TYPES) {
+      try {
+        await fsp.cp(path.join(builtinDir, catalogType), path.join(stagingDir, catalogType), { recursive: true });
+        staged.add(catalogType);
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw error;
+        }
       }
     }
+
+    for (const catalogType of BUILTIN_CATALOG_TYPES) {
+      const target = path.join(runtimeDir, catalogType);
+      const entry = { catalogType, hadPrevious: false, hasNew: false };
+      published.push(entry);
+      entry.hadPrevious = await moveIfExists(target, path.join(previousDir, catalogType));
+      if (staged.has(catalogType)) {
+        await fsp.rename(path.join(stagingDir, catalogType), target);
+        entry.hasNew = true;
+      }
+    }
+
+    const isBuiltin = (entry: { catalog_type: string }) => BUILTIN_CATALOG_TYPES.includes(entry.catalog_type);
+    const mergedIndex: CatalogIndexFile = {
+      ...runtimeIndex,
+      ocp_versions: builtinIndex.ocp_versions,
+      catalog_types: [...new Set([...(builtinIndex.catalog_types ?? []), ...(runtimeIndex.catalog_types ?? [])])],
+      catalogs: [
+        ...(builtinIndex.catalogs ?? []),
+        ...(runtimeIndex.catalogs ?? []).filter((entry) => !isBuiltin(entry)),
+      ],
+    };
+    // The index goes last: readers only see the new built-in entries once their data is in place.
+    await writeJsonAtomic(path.join(runtimeDir, INDEX_FILE), mergedIndex);
+  } catch (error: unknown) {
+    // Put the previous generation back so the unchanged index keeps pointing at complete data.
+    for (const entry of published.reverse()) {
+      const target = path.join(runtimeDir, entry.catalogType);
+      if (entry.hasNew) {
+        await fsp.rm(target, { recursive: true, force: true });
+      }
+      if (entry.hadPrevious) {
+        await fsp.rename(path.join(previousDir, entry.catalogType), target);
+      }
+    }
+    await fsp.rm(stagingDir, { recursive: true, force: true });
+    await fsp.rm(previousDir, { recursive: true, force: true });
+    throw error;
   }
 
-  const isBuiltin = (entry: { catalog_type: string }) => BUILTIN_CATALOG_TYPES.includes(entry.catalog_type);
-  const mergedIndex: CatalogIndexFile = {
-    ...runtimeIndex,
-    ocp_versions: builtinIndex.ocp_versions,
-    catalog_types: [...new Set([...(builtinIndex.catalog_types ?? []), ...(runtimeIndex.catalog_types ?? [])])],
-    catalogs: [
-      ...(builtinIndex.catalogs ?? []),
-      ...(runtimeIndex.catalogs ?? []).filter((entry) => !isBuiltin(entry)),
-    ],
-  };
-  // The index goes last: readers only see the new built-in entries once their data is in place.
-  await writeJsonAtomic(path.join(runtimeDir, INDEX_FILE), mergedIndex);
   await writeJsonAtomic(path.join(runtimeDir, MARKER_FILE), { builtinHash } satisfies SeedMarker);
+  await fsp.rm(stagingDir, { recursive: true, force: true });
+  await fsp.rm(previousDir, { recursive: true, force: true });
   return 'refreshed';
+}
+
+/** Renames `from` to `to`; returns false when `from` does not exist. */
+async function moveIfExists(from: string, to: string): Promise<boolean> {
+  try {
+    await fsp.rename(from, to);
+    return true;
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** Marks that a full sync produced Red Hat data, so the built-in snapshot must not replace it. */

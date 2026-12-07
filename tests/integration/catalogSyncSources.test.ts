@@ -94,6 +94,7 @@ describe('Catalog sync endpoint with settings and single sources', () => {
   });
 
   it('seeds the runtime directory from built-in data before a single-source sync', async () => {
+    expect((await configure(['4.21'], true)).status).toBe(200);
     await fs.promises.rm(runtimeDir(), { recursive: true, force: true });
 
     const res = await request.post('/api/catalogs/sync').set(UI_REQUEST_HEADER, '1').send({ only: DATAPOWER_URL });
@@ -106,6 +107,7 @@ describe('Catalog sync endpoint with settings and single sources', () => {
   });
 
   it('rejects a second sync that starts while the first is still preparing', async () => {
+    expect((await configure(['4.21'], true)).status).toBe(200);
     await fs.promises.rm(runtimeDir(), { recursive: true, force: true });
 
     const [a, b] = await Promise.all([
