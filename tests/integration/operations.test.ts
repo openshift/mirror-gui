@@ -55,6 +55,22 @@ describe('Operations API', () => {
       expect(res.body.error).toContain('not found');
     });
 
+    it('rejects a configFile containing NUL with 400 instead of 404', async () => {
+      const res = await request.post('/api/operations/start').send({
+        configFile: 'bad\u0000.yaml',
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('Invalid configuration filename');
+    });
+
+    it('rejects a configFile with a path separator', async () => {
+      const res = await request.post('/api/operations/start').send({
+        configFile: '../outside.yaml',
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('Invalid configuration filename');
+    });
+
     it('rejects path traversal in mirrorDestinationSubdir', async () => {
       await request.post('/api/config/save').send({
         config: 'kind: ImageSetConfiguration\napiVersion: mirror.openshift.io/v2alpha1\nmirror:\n  platform: {}\n  operators: []\n  additionalImages: []',

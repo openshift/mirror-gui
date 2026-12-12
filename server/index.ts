@@ -54,6 +54,14 @@ const OPTIONAL_FLAG_KEYS = new Set([
   'retryTimes',
 ]);
 
+/**
+ * Allow-list for configuration filenames received from clients: letters,
+ * digits, spaces and `._()+-`, not starting with a dot or space. This keeps
+ * names like "my config (1).yaml" working while rejecting path separators,
+ * NUL and other control characters.
+ */
+const CONFIG_FILENAME_PATTERN = /^[\p{L}\p{N}_()+-][\p{L}\p{N} ._()+-]*$/u;
+
 /** Accept Go-style durations used by oc-mirror: "30s", "10m", "10m30s". */
 function parseDurationToSeconds(value: string): number | null {
   const minutesAndSeconds = /^(?:(\d+)m)?(\d+)s$/.exec(value);
@@ -1009,8 +1017,14 @@ app.post('/api/pull-secret', async (req: Request, res: Response) => {
       return;
     }
 
+    // writeFile's mode only applies on creation, so tighten an existing file
+    // before the new credentials land in it.
+    try {
+      await fsp.chmod(AUTHFILE_PATH, 0o600);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
     await fsp.writeFile(AUTHFILE_PATH, content, { encoding: 'utf8', mode: 0o600 });
-    await fsp.chmod(AUTHFILE_PATH, 0o600);
     pullSecretPath = AUTHFILE_PATH;
     pullSecretDetected = true;
     console.log(`Pull secret saved to: ${AUTHFILE_PATH}`);
@@ -1245,8 +1259,8 @@ app.post('/api/config/upload', async (req: Request, res: Response) => {
 
     if (
       typeof filename !== 'string' ||
-      filename !== path.basename(filename) ||
-      filename.includes('..') || filename.includes('/') || filename.includes('\\')
+      !CONFIG_FILENAME_PATTERN.test(filename) ||
+      filename.includes('..')
     ) {
       return res.status(400).json({ error: 'Invalid filename' });
     }
@@ -1633,7 +1647,7 @@ app.post('/api/operations/start', async (req: Request, res: Response) => {
     const { configFile, mirrorDestinationSubdir, optionalFlags } = req.body;
     if (
       typeof configFile !== 'string' ||
-      configFile !== path.basename(configFile) ||
+      !CONFIG_FILENAME_PATTERN.test(configFile) ||
       !/\.ya?ml$/i.test(configFile)
     ) {
       return res.status(400).json({ error: 'Invalid configuration filename' });
