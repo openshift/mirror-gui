@@ -173,6 +173,33 @@ describe('Config API', () => {
       expect(res.body.filename).toBe('valid-upload.yaml');
     });
 
+    it('rejects a filename containing NUL with 400 instead of failing on write', async () => {
+      const res = await request.post('/api/config/upload').send({
+        filename: 'bad\u0000.yaml',
+        content: validConfigYaml,
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('Invalid filename');
+    });
+
+    it('rejects a filename with a path separator', async () => {
+      const res = await request.post('/api/config/upload').send({
+        filename: 'sub/evil.yaml',
+        content: validConfigYaml,
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('Invalid filename');
+    });
+
+    it('accepts browser-style names with spaces and parentheses', async () => {
+      const res = await request.post('/api/config/upload').send({
+        filename: 'my config (1).yaml',
+        content: validConfigYaml,
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.filename).toBe('my config (1).yaml');
+    });
+
     it('returns 409 for duplicate filename', async () => {
       await request.post('/api/config/upload').send({
         filename: 'dup.yaml',

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'fs';
 import { getTestApp } from './helpers/testApp.js';
 
 /** Dummy pull secret JSON only (no real credentials). */
@@ -53,6 +54,25 @@ describe('Pull Secret API', () => {
         .send({});
       expect(res.status).toBe(400);
     });
+
+    // Credentials must never sit in a world-readable file, even when the
+    // file already existed with looser permissions.
+    it.skipIf(process.platform === 'win32')(
+      'tightens an existing 0644 pull secret file to 0600',
+      async () => {
+        const authfile = process.env.OC_MIRROR_AUTHFILE!;
+        await fs.promises.writeFile(authfile, dummyPullSecret(), { mode: 0o644 });
+        await fs.promises.chmod(authfile, 0o644);
+
+        const res = await request
+          .post('/api/pull-secret')
+          .send({ content: dummyPullSecret() });
+
+        expect(res.status).toBe(200);
+        const mode = (await fs.promises.stat(authfile)).mode & 0o777;
+        expect(mode).toBe(0o600);
+      },
+    );
 
     it('accepts valid JSON pull secret', async () => {
       const validSecret = JSON.stringify({ auths: { 'registry.example.com': { auth: 'dXNlcjpwYXNz' } } });
