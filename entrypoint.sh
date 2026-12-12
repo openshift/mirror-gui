@@ -23,7 +23,7 @@ fi
 AUTHFILE="${OC_MIRROR_AUTHFILE:-/app/pull-secret.json}"
 if [ -f "$AUTHFILE" ]; then
     chown "${APP_USER}:0" "$AUTHFILE"
-    chmod 664 "$AUTHFILE"
+    chmod 600 "$AUTHFILE"
 fi
 
 if su -s /bin/sh "$APP_USER" -c "test -w $APP_DATA/configs"; then
