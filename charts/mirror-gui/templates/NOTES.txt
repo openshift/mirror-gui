@@ -12,13 +12,8 @@ Reach the UI from a workstation with:
 networkPolicy.enabled is false: make sure another NetworkPolicy restricts ingress to this pod.
 {{- end }}
 {{- if (.Values.route).enabled }}
-{{- if (.Values.route).host }}
 Route host:
   https://{{ (.Values.route).host }}
-{{- else }}
-Route host: assigned by OpenShift. Retrieve it with:
-  oc -n {{ .Release.Namespace }} get route {{ include "mirror-gui.fullname" . }}
-{{- end }}
 
 Route access is unauthenticated. Protect this administrative interface with cluster access controls.
 {{- end }}

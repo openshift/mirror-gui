@@ -63,6 +63,8 @@ proxy:
   httpsProxy: ""
   noProxy: ""
 
+# host is required when enabled: the server only accepts Host headers it knows, so OpenShift
+# cannot generate the name.
 route:
   enabled: false
   host: ""

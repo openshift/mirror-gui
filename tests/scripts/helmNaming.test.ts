@@ -11,7 +11,7 @@ try {
 const render = () =>
   execFileSync(
     'helm',
-    ['template', 'ocp-oc-mirror-gui', 'charts/mirror-gui', '-n', 'ns1', '--set', 'route.enabled=true'],
+    ['template', 'ocp-oc-mirror-gui', 'charts/mirror-gui', '-n', 'ns1', '--set', 'route.enabled=true', '--set', 'route.host=mirror.example.test'],
     { encoding: 'utf8' },
   );
 

@@ -11,9 +11,7 @@ metadata:
     {{- include "mirror-gui.stringMap" . | nindent 4 }}
   {{- end }}
 spec:
-  {{- with (.Values.route).host }}
-  host: {{ . | quote }}
-  {{- end }}
+  host: {{ (.Values.route).host | quote }}
   to:
     kind: Service
     name: {{ include "mirror-gui.fullname" . }}

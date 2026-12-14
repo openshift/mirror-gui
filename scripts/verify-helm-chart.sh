@@ -28,7 +28,6 @@ route_document() {
   ' "$render"
 }
 assert_route_contains() { route_document | grep -Fq "$1" || { echo "missing from Route: $1" >&2; exit 1; }; }
-assert_route_absent() { ! route_document | grep -Fq "$1" || { echo "unexpected in Route: $1" >&2; exit 1; }; }
 assert_route_count() {
   count="$(route_document | grep -Fc "$1" || true)"
   [ "$count" -eq "$2" ] || { echo "expected $2 Route occurrences of: $1" >&2; exit 1; }
@@ -123,15 +122,16 @@ assert_route_contains 'host: "mirror.example.test"'
 assert_route_contains 'termination: edge'
 assert_route_contains 'insecureEdgeTerminationPolicy: Redirect'
 
-helm template test "$chart_dir" --set route.enabled=true >"$render"
-assert_route_contains 'kind: Route'
-assert_route_absent 'host:'
+# A generated Route host would not be in ALLOWED_HOSTS, so every request through it would get 403.
+! helm template test "$chart_dir" --set route.enabled=true >"$render" 2>/dev/null || { echo "Route without host must fail" >&2; exit 1; }
+
+helm template test "$chart_dir" --set route.enabled=true --set route.host=mirror.example.test >"$render"
 assert_contains 'policy-group.network.openshift.io/ingress: ""'
 
 helm template test "$chart_dir" --set networkPolicy.enabled=false >"$render"
 assert_absent 'kind: NetworkPolicy'
 
-helm template test "$chart_dir" --set route.enabled=true --set labels.owner=platform --set annotations.owner=platform >"$render"
+helm template test "$chart_dir" --set route.enabled=true --set route.host=mirror.example.test --set labels.owner=platform --set annotations.owner=platform >"$render"
 assert_route_count 'owner: platform' 2
 
 # A user label colliding with a chart-owned one must be dropped, not emitted alongside it;

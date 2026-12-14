@@ -27,7 +27,7 @@ describe.skipIf(!helmAvailable)('Helm chart NetworkPolicy', () => {
 
   it('admits the OpenShift router only while the Route is enabled', () => {
     expect(renderPolicy()).not.toContain('policy-group.network.openshift.io/ingress');
-    const out = renderPolicy('route.enabled=true');
+    const out = renderPolicy('route.enabled=true', 'route.host=mirror.example.test');
     expect(out).toMatch(/namespaceSelector:\n\s+matchLabels:\n\s+policy-group\.network\.openshift\.io\/ingress: ""/);
     expect(out).toMatch(/ports:\n\s+- port: http\n\s+protocol: TCP/);
   });

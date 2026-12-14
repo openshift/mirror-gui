@@ -43,6 +43,14 @@ spec:
           env:
             - name: PORT
               value: "3001"
+            {{- /* The server rejects any Host header that is not localhost or listed here. */}}
+            {{- $service := include "mirror-gui.fullname" . }}
+            {{- $hosts := list $service (printf "%s.%s" $service .Release.Namespace) (printf "%s.%s.svc" $service .Release.Namespace) (printf "%s.%s.svc.cluster.local" $service .Release.Namespace) }}
+            {{- if (.Values.route).enabled }}
+            {{- $hosts = append $hosts (required "route.host is required when route.enabled is true: the server only accepts Host headers it knows" (.Values.route).host) }}
+            {{- end }}
+            - name: ALLOWED_HOSTS
+              value: {{ join "," $hosts | quote }}
             - name: STORAGE_DIR
               value: /app/data
             - name: OC_MIRROR_CACHE_DIR
@@ -76,16 +84,25 @@ spec:
             httpGet:
               path: /api/health
               port: 3001
+              httpHeaders:
+                - name: Host
+                  value: localhost
             periodSeconds: 5
             failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /api/health
               port: 3001
+              httpHeaders:
+                - name: Host
+                  value: localhost
           readinessProbe:
             httpGet:
               path: /api/health
               port: 3001
+              httpHeaders:
+                - name: Host
+                  value: localhost
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
