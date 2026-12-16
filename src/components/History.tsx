@@ -705,7 +705,7 @@ const History: React.FC = () => {
             <strong>
               {deleteModalTarget === 'all' ? 'all' : deleteModalCount}
             </strong>{' '}
-            operation{deleteModalCount !== 1 ? 's' : ''}? This removes each operation record, its GUI log, and its archive folder (not the saved configuration YAML).
+            operation{deleteModalCount !== 1 ? 's' : ''}? This removes each operation record, its GUI log, and its per-run archive folder (not the saved configuration YAML). Legacy runs that share the default mirror folder keep their files.
           </p>
         </ModalBody>
         <ModalFooter>

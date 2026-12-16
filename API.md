@@ -722,7 +722,7 @@ List the run's archives and oc-mirror `working-dir` tree. Works for successful, 
   "configFile": "my-config.yaml",
   "mirrorDestination": "/app/data/mirrors/a1b2c3d4-e5f6-4789-a123-0123456789ab",
   "archives": [
-    { "name": "mirror_seq1_000000.tar", "size": 123456, "sequence": 1 }
+    { "name": "mirror_000001.tar", "size": 123456, "sequence": 1 }
   ],
   "workingDir": {
     "path": "/app/data/mirrors/a1b2c3d4-e5f6-4789-a123-0123456789ab/working-dir",
@@ -751,7 +751,7 @@ Download one archive part from the run's mirror folder. This is a plain browser 
 
 **Parameters:**
 - `id`: Operation ID
-- `filename`: Archive basename, must match `^mirror_seq[0-9]+_[0-9]{6}\.tar$`
+- `filename`: Archive basename, must match `^mirror_[0-9]{6}\.tar$`
 
 **Response:** Streams the file with `Content-Type: application/x-tar`, `Content-Disposition: attachment; filename="<name>"`, and `Content-Length` set from the file size.
 
@@ -1059,7 +1059,7 @@ curl http://localhost:3000/api/operations/operation-123/logs
 curl http://localhost:3000/api/operations/operation-123/artifacts
 
 # Download one archive part
-curl -OJ http://localhost:3000/api/operations/operation-123/archives/mirror_seq1_000000.tar
+curl -OJ http://localhost:3000/api/operations/operation-123/archives/mirror_000001.tar
 
 # Preview a manifest or log from the run's working-dir
 curl "http://localhost:3000/api/operations/operation-123/working-dir/file?path=cluster-resources/idms-oc-mirror.yaml"

@@ -71,33 +71,33 @@ describe('file-system backed helpers', () => {
   });
 
   describe('listArchives', () => {
-    it('accepts well-formed mirror_seq archive names', async () => {
-      await fsp.writeFile(path.join(mirrorDir, 'mirror_seq1_000000.tar'), 'a');
-      await fsp.writeFile(path.join(mirrorDir, 'mirror_seq2_000001.tar'), 'bb');
+    it('accepts well-formed oc-mirror v2 archive names', async () => {
+      await fsp.writeFile(path.join(mirrorDir, 'mirror_000001.tar'), 'a');
+      await fsp.writeFile(path.join(mirrorDir, 'mirror_000002.tar'), 'bb');
 
       const archives = await listArchives(mirrorDir);
       expect(archives).toEqual([
-        { name: 'mirror_seq1_000000.tar', size: 1, sequence: 1 },
-        { name: 'mirror_seq2_000001.tar', size: 2, sequence: 2 },
+        { name: 'mirror_000001.tar', size: 1, sequence: 1 },
+        { name: 'mirror_000002.tar', size: 2, sequence: 2 },
       ]);
     });
 
     it('rejects a filename with the wrong extension', async () => {
-      await fsp.writeFile(path.join(mirrorDir, 'mirror_seq1_000000.tar.gz'), 'a');
+      await fsp.writeFile(path.join(mirrorDir, 'mirror_000001.tar.gz'), 'a');
       expect(await listArchives(mirrorDir)).toEqual([]);
     });
 
     it('skips a symlink named like an archive', async () => {
       const realFile = path.join(mirrorDir, 'real.tar');
       await fsp.writeFile(realFile, 'a');
-      await fsp.symlink(realFile, path.join(mirrorDir, 'mirror_seq1_000000.tar'));
+      await fsp.symlink(realFile, path.join(mirrorDir, 'mirror_000001.tar'));
       expect(await listArchives(mirrorDir)).toEqual([]);
     });
 
     it('ignores a tar sitting inside a subdirectory', async () => {
       const subdir = path.join(mirrorDir, 'nested');
       await fsp.mkdir(subdir);
-      await fsp.writeFile(path.join(subdir, 'mirror_seq1_000000.tar'), 'a');
+      await fsp.writeFile(path.join(subdir, 'mirror_000001.tar'), 'a');
       expect(await listArchives(mirrorDir)).toEqual([]);
     });
 
@@ -157,22 +157,22 @@ describe('file-system backed helpers', () => {
     });
 
     it('returns text content for a .yaml file under cluster-resources/', async () => {
-      const result = await readWorkingDirFile(mirrorDir, 'cluster-resources/idms-oc-mirror.yaml');
+      const result = await readWorkingDirFile(tmpRoot, mirrorDir, 'cluster-resources/idms-oc-mirror.yaml');
       expect(result.path).toBe('cluster-resources/idms-oc-mirror.yaml');
       expect(result.content).toBe('kind: ImageDigestMirrorSet\n');
     });
 
     it('rejects a path containing ..', async () => {
-      await expect(readWorkingDirFile(mirrorDir, '../secret')).rejects.toMatchObject({ status: 400 });
+      await expect(readWorkingDirFile(tmpRoot, mirrorDir, '../secret')).rejects.toMatchObject({ status: 400 });
     });
 
     it('rejects an absolute path', async () => {
-      await expect(readWorkingDirFile(mirrorDir, '/etc/passwd')).rejects.toMatchObject({ status: 400 });
+      await expect(readWorkingDirFile(tmpRoot, mirrorDir, '/etc/passwd')).rejects.toMatchObject({ status: 400 });
     });
 
     it('rejects a .tar file as an unsupported type', async () => {
       await fsp.writeFile(path.join(mirrorDir, 'working-dir', 'archive.tar'), 'binary');
-      await expect(readWorkingDirFile(mirrorDir, 'archive.tar')).rejects.toMatchObject({ status: 415 });
+      await expect(readWorkingDirFile(tmpRoot, mirrorDir, 'archive.tar')).rejects.toMatchObject({ status: 415 });
     });
 
     it('rejects a file larger than 1 MB', async () => {
@@ -180,7 +180,26 @@ describe('file-system backed helpers', () => {
         path.join(mirrorDir, 'working-dir', 'big.log'),
         Buffer.alloc(1_048_577, 'x'),
       );
-      await expect(readWorkingDirFile(mirrorDir, 'big.log')).rejects.toMatchObject({ status: 413 });
+      await expect(readWorkingDirFile(tmpRoot, mirrorDir, 'big.log')).rejects.toMatchObject({ status: 413 });
+    });
+
+    it('rejects a file when the operation directory itself is a symlink escaping the base', async () => {
+      const outsideDir = path.join(path.dirname(tmpRoot), `outside-mirror-${Date.now()}`);
+      await fsp.mkdir(path.join(outsideDir, 'working-dir'), { recursive: true });
+      await fsp.writeFile(path.join(outsideDir, 'working-dir', 'secret.yaml'), 'leaked');
+
+      const escapedUuid = 'b2c3d4e5-f6a7-4890-b234-123456789abc';
+      const escapedMirrorDir = path.join(tmpRoot, escapedUuid);
+      await fsp.symlink(outsideDir, escapedMirrorDir);
+
+      try {
+        await expect(
+          readWorkingDirFile(tmpRoot, escapedMirrorDir, 'secret.yaml'),
+        ).rejects.toMatchObject({ status: 404 });
+      } finally {
+        await fsp.unlink(escapedMirrorDir).catch(() => {});
+        await fsp.rm(outsideDir, { recursive: true, force: true });
+      }
     });
   });
 });

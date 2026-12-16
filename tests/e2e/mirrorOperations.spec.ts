@@ -305,7 +305,7 @@ test.describe('Operations - Mirror Output', () => {
     operationId: OUTPUT_OP.id,
     configFile: OUTPUT_OP.configFile,
     mirrorDestination: OUTPUT_OP.mirrorDestination,
-    archives: [{ name: 'mirror_seq1_000000.tar', size: 1024, sequence: 1 }],
+    archives: [{ name: 'mirror_000001.tar', size: 1024, sequence: 1 }],
     workingDir: {
       path: `${OUTPUT_OP.mirrorDestination}/working-dir`,
       exists: true,
@@ -353,12 +353,12 @@ test.describe('Operations - Mirror Output', () => {
 
     const outputCard = page.locator('#operation-output-card');
     await expect(outputCard.getByRole('heading', { name: 'Mirror Output' })).toBeVisible({ timeout: 10000 });
-    await expect(outputCard.getByText('mirror_seq1_000000.tar')).toBeVisible();
+    await expect(outputCard.getByText('mirror_000001.tar')).toBeVisible();
 
     const downloadLink = outputCard.getByRole('link', { name: 'Download' });
     await expect(downloadLink).toHaveAttribute(
       'href',
-      `/api/operations/${OUTPUT_OP.id}/archives/mirror_seq1_000000.tar`,
+      `/api/operations/${OUTPUT_OP.id}/archives/mirror_000001.tar`,
     );
 
     await outputCard.getByRole('tab', { name: 'working-dir' }).click();

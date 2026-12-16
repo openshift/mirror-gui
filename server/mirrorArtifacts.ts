@@ -4,7 +4,7 @@ import path from 'path';
 const fsp = fs.promises;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const ARCHIVE_NAME_RE = /^mirror_seq(\d+)_\d{6}\.tar$/;
+const ARCHIVE_NAME_RE = /^mirror_(\d{6})\.tar$/;
 const ALLOWED_TEXT_EXTENSIONS = new Set(['.yaml', '.yml', '.json', '.log', '.txt', '.md']);
 const MAX_PREVIEW_SIZE = 1_048_576;
 
@@ -153,6 +153,7 @@ export async function walkWorkingDir(mirrorDir: string): Promise<WorkingDirResul
 }
 
 export async function readWorkingDirFile(
+  mirrorBaseDir: string,
   mirrorDir: string,
   relativePath: string,
 ): Promise<{ path: string; content: string }> {
@@ -179,29 +180,25 @@ export async function readWorkingDirFile(
     throw new MirrorArtifactError('Unsupported file type', 415);
   }
 
-  let stat: fs.Stats;
-  try {
-    stat = await fsp.lstat(target);
-  } catch {
-    throw new MirrorArtifactError('File not found', 404);
-  }
-
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new MirrorArtifactError('File not found', 404);
-  }
-
-  if (stat.size > MAX_PREVIEW_SIZE) {
-    throw new MirrorArtifactError('File too large to preview', 413);
-  }
-
-  let realDir: string;
+  // Resolve symlinked directory components before opening the file itself (open() below
+  // guards the final path component against a symlink target). realRoot must itself still
+  // land inside the trusted physical base — otherwise, if the operation's UUID folder (or
+  // its working-dir) were swapped for a symlink, realDir and realRoot would both resolve
+  // into the attacker-controlled location and trivially "contain" each other.
+  let realBase: string;
   let realRoot: string;
+  let realDir: string;
   try {
-    [realDir, realRoot] = await Promise.all([
-      fsp.realpath(path.dirname(target)),
+    [realBase, realRoot, realDir] = await Promise.all([
+      fsp.realpath(path.resolve(mirrorBaseDir)),
       fsp.realpath(resolvedRoot),
+      fsp.realpath(path.dirname(target)),
     ]);
   } catch {
+    throw new MirrorArtifactError('File not found', 404);
+  }
+
+  if (realRoot !== realBase && !realRoot.startsWith(realBase + path.sep)) {
     throw new MirrorArtifactError('File not found', 404);
   }
 
@@ -209,8 +206,42 @@ export async function readWorkingDirFile(
     throw new MirrorArtifactError('File not found', 404);
   }
 
-  const content = await fsp.readFile(target, 'utf8');
-  return { path: relativePath, content };
+  let fileHandle: fs.promises.FileHandle;
+  try {
+    fileHandle = await fsp.open(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  } catch {
+    throw new MirrorArtifactError('File not found', 404);
+  }
+
+  try {
+    const stat = await fileHandle.stat();
+    if (!stat.isFile()) {
+      throw new MirrorArtifactError('File not found', 404);
+    }
+    if (stat.size > MAX_PREVIEW_SIZE) {
+      throw new MirrorArtifactError('File too large to preview', 413);
+    }
+
+    // Read through the already-opened, no-follow-validated descriptor (never reopen by
+    // path), and cap the read itself so a file that grows after the stat check above
+    // can't exceed the preview bound.
+    const buffer = Buffer.alloc(MAX_PREVIEW_SIZE + 1);
+    let position = 0;
+    while (position < buffer.length) {
+      const { bytesRead } = await fileHandle.read(buffer, position, buffer.length - position, position);
+      if (bytesRead === 0) break;
+      position += bytesRead;
+    }
+
+    if (position > MAX_PREVIEW_SIZE) {
+      throw new MirrorArtifactError('File too large to preview', 413);
+    }
+
+    const content = buffer.toString('utf8', 0, position);
+    return { path: relativePath, content };
+  } finally {
+    await fileHandle.close().catch(() => {});
+  }
 }
 
 export const ARCHIVE_FILENAME_PATTERN = ARCHIVE_NAME_RE;

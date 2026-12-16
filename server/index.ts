@@ -1766,8 +1766,9 @@ app.post('/api/operations/start', async (req: Request, res: Response) => {
       });
     }
 
+    const copiedConfigPath = path.join(mirrorPath, path.basename(configFile));
     try {
-      await fsp.copyFile(configPath, path.join(mirrorPath, path.basename(configFile)));
+      await fsp.copyFile(configPath, copiedConfigPath);
     } catch (error: unknown) {
       console.error(`Error copying config into mirror directory ${mirrorPath}:`, error);
       return res.status(500).json({
@@ -1810,7 +1811,7 @@ app.post('/api/operations/start', async (req: Request, res: Response) => {
 
   const child = spawn('oc-mirror', [
       '--v2',
-      '--config', configPath,
+      '--config', copiedConfigPath,
       '--dest-tls-verify=false',
       '--src-tls-verify=false',
       '--cache-dir', cacheDir,
@@ -1965,6 +1966,22 @@ app.delete('/api/operations/:id', async (req: Request, res: Response) => {
       operation = await getOperation(id);
     } catch { /* operation record missing or corrupt */ }
 
+    if (operation?.mirrorDestination) {
+      let mirrorDir: string | null = null;
+      try {
+        mirrorDir = resolveOperationMirrorDir(MIRROR_BASE_DIR, id, operation.mirrorDestination);
+      } catch { /* mirrorDestination is not this run's UUID folder; never delete it */ }
+
+      if (mirrorDir) {
+        try {
+          await fsp.rm(mirrorDir, { recursive: true, force: true });
+        } catch (rmError: unknown) {
+          console.error(`Error removing mirror directory ${mirrorDir}:`, rmError);
+          return res.status(500).json({ error: 'Failed to delete mirror artifacts; operation was not deleted' });
+        }
+      }
+    }
+
     try {
       await fsp.unlink(filepath);
     } catch { /* file may already be deleted */ }
@@ -1972,13 +1989,6 @@ app.delete('/api/operations/:id', async (req: Request, res: Response) => {
     try {
       await fsp.unlink(path.join(LOGS_DIR, `${id}.log`));
     } catch { /* log file may not exist */ }
-
-    if (operation?.mirrorDestination) {
-      try {
-        const mirrorDir = resolveOperationMirrorDir(MIRROR_BASE_DIR, id, operation.mirrorDestination);
-        await fsp.rm(mirrorDir, { recursive: true, force: true });
-      } catch { /* mirrorDestination is not this run's UUID folder; never delete it */ }
-    }
 
     res.json({ message: 'Operation deleted successfully' });
   } catch {
@@ -2069,14 +2079,24 @@ app.get('/api/operations/:id/archives/:filename', async (req: Request, res: Resp
     const { mirrorDir } = loaded;
 
     const archivePath = path.join(mirrorDir, basename);
-    let stat: fs.Stats;
+
+    let fileHandle: fs.promises.FileHandle;
     try {
-      stat = await fsp.lstat(archivePath);
+      fileHandle = await fsp.open(archivePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     } catch {
       return res.status(404).json({ error: 'Archive not found' });
     }
 
+    let stat: fs.Stats;
+    try {
+      stat = await fileHandle.stat();
+    } catch {
+      await fileHandle.close().catch(() => {});
+      return res.status(404).json({ error: 'Archive not found' });
+    }
+
     if (!stat.isFile()) {
+      await fileHandle.close().catch(() => {});
       return res.status(404).json({ error: 'Archive not found' });
     }
 
@@ -2084,7 +2104,16 @@ app.get('/api/operations/:id/archives/:filename', async (req: Request, res: Resp
     res.setHeader('Content-Disposition', `attachment; filename="${basename}"`);
     res.setHeader('Content-Length', String(stat.size));
 
-    const stream = fs.createReadStream(archivePath);
+    // Stream through the already-opened, no-follow-validated handle instead of
+    // reopening by path, so a symlink swapped in after the checks above can't be followed.
+    // (Extracting the raw fd and passing it to fs.createReadStream would leave this
+    // FileHandle believing it still owns the fd, causing a double-close/fd-reuse bug.)
+    const stream = fileHandle.createReadStream({ autoClose: true });
+
+    const onClientClose = () => stream.destroy();
+    req.on('close', onClientClose);
+    stream.on('close', () => req.off('close', onClientClose));
+
     stream.on('error', (streamError: Error) => {
       console.error('Error streaming archive:', streamError);
       if (!res.headersSent) {
@@ -2096,7 +2125,11 @@ app.get('/api/operations/:id/archives/:filename', async (req: Request, res: Resp
     stream.pipe(res);
   } catch (error: unknown) {
     console.error('Error downloading archive:', error);
-    res.status(500).json({ error: 'Failed to download archive' });
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to download archive' });
+    } else {
+      res.end();
+    }
   }
 });
 
@@ -2113,7 +2146,7 @@ app.get('/api/operations/:id/working-dir/file', async (req: Request, res: Respon
     const { mirrorDir } = loaded;
 
     try {
-      const file = await readWorkingDirFile(mirrorDir, relativePath);
+      const file = await readWorkingDirFile(MIRROR_BASE_DIR, mirrorDir, relativePath);
       res.json(file);
     } catch (e: unknown) {
       if (e instanceof MirrorArtifactError) {

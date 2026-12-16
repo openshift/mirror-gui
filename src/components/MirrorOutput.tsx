@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type MouseEvent } from 'react';
+import { useState, useEffect, useCallback, useRef, type MouseEvent } from 'react';
 import axios from 'axios';
 import {
   Spinner,
@@ -113,12 +113,16 @@ async function copyTextToClipboard(
   document.body.appendChild(textArea);
   textArea.select();
   try {
-    document.execCommand('copy');
-    onSuccess();
+    if (document.execCommand('copy')) {
+      onSuccess();
+    } else {
+      onFailure();
+    }
   } catch {
     onFailure();
+  } finally {
+    document.body.removeChild(textArea);
   }
-  document.body.removeChild(textArea);
 }
 
 interface MirrorOutputProps {
@@ -137,11 +141,17 @@ const MirrorOutput: React.FC<MirrorOutputProps> = ({ operationId }) => {
   const [filePreview, setFilePreview] = useState('');
   const [filePreviewError, setFilePreviewError] = useState('');
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
+  const previewRequestIdRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError('');
+    previewRequestIdRef.current += 1;
+    setSelectedFilePath(null);
+    setFilePreview('');
+    setFilePreviewError('');
+    setFilePreviewLoading(false);
     axios.get<ArtifactsResponse>(`/api/operations/${operationId}/artifacts`)
       .then((res) => {
         if (!cancelled) setArtifacts(res.data);
@@ -164,6 +174,7 @@ const MirrorOutput: React.FC<MirrorOutputProps> = ({ operationId }) => {
   }, [addSuccessAlert, addDangerAlert]);
 
   const loadFilePreview = useCallback(async (relativePath: string) => {
+    const requestId = ++previewRequestIdRef.current;
     setSelectedFilePath(relativePath);
     setFilePreview('');
     setFilePreviewError('');
@@ -172,11 +183,15 @@ const MirrorOutput: React.FC<MirrorOutputProps> = ({ operationId }) => {
       const res = await axios.get(`/api/operations/${operationId}/working-dir/file`, {
         params: { path: relativePath },
       });
+      if (previewRequestIdRef.current !== requestId) return;
       setFilePreview(res.data.content || '');
     } catch (err: unknown) {
+      if (previewRequestIdRef.current !== requestId) return;
       setFilePreviewError(getErrorMessage(err, 'Failed to load file'));
     } finally {
-      setFilePreviewLoading(false);
+      if (previewRequestIdRef.current === requestId) {
+        setFilePreviewLoading(false);
+      }
     }
   }, [operationId]);
 
@@ -184,6 +199,7 @@ const MirrorOutput: React.FC<MirrorOutputProps> = ({ operationId }) => {
     if (item.children !== undefined) return;
     const relPath = String(item.id);
     if (!PREVIEWABLE_EXTENSIONS.has(getExtension(relPath))) {
+      previewRequestIdRef.current += 1;
       setSelectedFilePath(relPath);
       setFilePreview('');
       setFilePreviewError('This file type cannot be previewed.');

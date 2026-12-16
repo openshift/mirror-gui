@@ -23,7 +23,7 @@ describe('Mirror artifacts API', () => {
     mirrorDir = path.join(storageDir, 'mirrors', SEEDED_OP_ID);
 
     await fsp.mkdir(mirrorDir, { recursive: true });
-    await fsp.writeFile(path.join(mirrorDir, 'mirror_seq1_000000.tar'), 'fake-tar-contents');
+    await fsp.writeFile(path.join(mirrorDir, 'mirror_000001.tar'), 'fake-tar-contents');
 
     const workingDir = path.join(mirrorDir, 'working-dir');
     await fsp.mkdir(path.join(workingDir, 'cluster-resources'), { recursive: true });
@@ -62,7 +62,7 @@ describe('Mirror artifacts API', () => {
       expect(res.body.operationId).toBe(SEEDED_OP_ID);
       expect(res.body.configFile).toBe('artifacts-test-config.yaml');
       expect(res.body.archives).toEqual([
-        { name: 'mirror_seq1_000000.tar', size: 'fake-tar-contents'.length, sequence: 1 },
+        { name: 'mirror_000001.tar', size: 'fake-tar-contents'.length, sequence: 1 },
       ]);
       expect(res.body.workingDir.exists).toBe(true);
 
@@ -100,10 +100,10 @@ describe('Mirror artifacts API', () => {
 
   describe('GET /api/operations/:id/archives/:filename', () => {
     it('streams the archive with download headers', async () => {
-      const res = await request.get(`/api/operations/${SEEDED_OP_ID}/archives/mirror_seq1_000000.tar`);
+      const res = await request.get(`/api/operations/${SEEDED_OP_ID}/archives/mirror_000001.tar`);
       expect(res.status).toBe(200);
       expect(res.headers['content-disposition']).toContain('attachment');
-      expect(res.headers['content-disposition']).toContain('mirror_seq1_000000.tar');
+      expect(res.headers['content-disposition']).toContain('mirror_000001.tar');
       expect(res.headers['content-type']).toContain('application/x-tar');
       const bodyText = res.text !== undefined
         ? res.text
@@ -117,7 +117,7 @@ describe('Mirror artifacts API', () => {
     });
 
     it('returns 404 for a missing archive name', async () => {
-      const res = await request.get(`/api/operations/${SEEDED_OP_ID}/archives/mirror_seq9_000009.tar`);
+      const res = await request.get(`/api/operations/${SEEDED_OP_ID}/archives/mirror_000009.tar`);
       expect(res.status).toBe(404);
     });
   });

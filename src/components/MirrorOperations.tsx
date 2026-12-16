@@ -1418,7 +1418,7 @@ const MirrorOperations: React.FC = () => {
           ) : (
             <>
               <p>
-                Are you sure you want to delete the record for operation <span style={{ fontWeight: 600 }}>&quot;{deleteOperationId}&quot;</span>? This removes the operation record, the GUI log, and that run&apos;s archive folder (not the saved configuration YAML).
+                Are you sure you want to delete the record for operation <span style={{ fontWeight: 600 }}>&quot;{deleteOperationId}&quot;</span>? This removes the operation record, the GUI log, and that run&apos;s per-run archive folder (not the saved configuration YAML). Legacy runs that share the default mirror folder keep their files.
               </p>
               <Alert variant="warning" isInline isPlain title="This action cannot be undone." className="pf-v6-u-mt-md" />
             </>
@@ -1457,7 +1457,7 @@ const MirrorOperations: React.FC = () => {
             <strong>
               {bulkDeleteTarget === 'all' ? 'all' : bulkDeleteCount}
             </strong>{' '}
-            operation{bulkDeleteCount !== 1 ? 's' : ''}? This removes each operation record, its GUI log, and its archive folder (not the saved configuration YAML).
+            operation{bulkDeleteCount !== 1 ? 's' : ''}? This removes each operation record, its GUI log, and its per-run archive folder (not the saved configuration YAML). Legacy runs that share the default mirror folder keep their files.
           </p>
         </ModalBody>
         <ModalFooter>
