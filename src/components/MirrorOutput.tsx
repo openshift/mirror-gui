@@ -203,6 +203,7 @@ const MirrorOutput: React.FC<MirrorOutputProps> = ({ operationId }) => {
       setSelectedFilePath(relPath);
       setFilePreview('');
       setFilePreviewError('This file type cannot be previewed.');
+      setFilePreviewLoading(false);
       return;
     }
     void loadFilePreview(relPath);

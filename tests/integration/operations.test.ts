@@ -131,6 +131,24 @@ describe('Operations API', () => {
       expect(res.status).toBe(200);
       expect(res.body.message).toContain('success');
     });
+
+    it('rejects deleting an operation that is still running', async () => {
+      const runningId = 'test-still-running-op';
+      await seedOp(runningId, {
+        id: runningId, name: 'Still Running Op', configFile: 'running.yaml',
+        status: 'running', startedAt: new Date().toISOString(), logs: [],
+      });
+
+      const res = await request.delete(`/api/operations/${runningId}`);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBeDefined();
+
+      const stillThere = (await request.get('/api/operations')).body
+        .find((o: { id: string }) => o.id === runningId);
+      expect(stillThere).toBeTruthy();
+
+      await fs.promises.unlink(path.join(opsDir, `${runningId}.json`));
+    });
   });
 
   describe('operation file resilience', () => {

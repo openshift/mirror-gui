@@ -1771,6 +1771,7 @@ app.post('/api/operations/start', async (req: Request, res: Response) => {
       await fsp.copyFile(configPath, copiedConfigPath);
     } catch (error: unknown) {
       console.error(`Error copying config into mirror directory ${mirrorPath}:`, error);
+      await fsp.rm(mirrorPath, { recursive: true, force: true }).catch(() => {});
       return res.status(500).json({
         error: 'Failed to copy configuration into mirror destination directory',
         details: (error as Error).message,
@@ -1791,6 +1792,7 @@ app.post('/api/operations/start', async (req: Request, res: Response) => {
       await saveOperation(operation);
     } catch (error: unknown) {
       console.error(`Error saving operation ${operationId}:`, error);
+      await fsp.rm(mirrorPath, { recursive: true, force: true }).catch(() => {});
       return res.status(500).json({
         error: 'Failed to create operation record',
         details: (error as Error).message,
@@ -1965,6 +1967,13 @@ app.delete('/api/operations/:id', async (req: Request, res: Response) => {
     try {
       operation = await getOperation(id);
     } catch { /* operation record missing or corrupt */ }
+
+    // operation.status stays 'running' until the child process's close/error handler
+    // updates it, which covers the window after /stop sends SIGTERM but before the
+    // child actually exits (the stop handler removes it from runningProcesses early).
+    if (operation?.status === 'running') {
+      return res.status(409).json({ error: 'Cannot delete a running operation; stop it first and wait for it to finish' });
+    }
 
     if (operation?.mirrorDestination) {
       let mirrorDir: string | null = null;
