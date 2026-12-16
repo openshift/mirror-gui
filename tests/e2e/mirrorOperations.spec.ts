@@ -287,3 +287,82 @@ test.describe('Operations - Status Filtering', () => {
     await expect(statusLabel(rows.first())).toHaveText('Stopped');
   });
 });
+
+/** Verifies the "Mirror output" row action renders the archive download link and the working-dir file tree. */
+test.describe('Operations - Mirror Output', () => {
+  const OUTPUT_OP = {
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'Mirror Operation 11111111',
+    configFile: 'imageset-config.yaml',
+    status: 'success',
+    mirrorDestination: '/app/data/mirrors/11111111-1111-4111-8111-111111111111',
+    startedAt: new Date(Date.now() - 600000).toISOString(),
+    completedAt: new Date(Date.now() - 300000).toISOString(),
+    duration: 300,
+  };
+
+  const ARTIFACTS_RESPONSE = {
+    operationId: OUTPUT_OP.id,
+    configFile: OUTPUT_OP.configFile,
+    mirrorDestination: OUTPUT_OP.mirrorDestination,
+    archives: [{ name: 'mirror_seq1_000000.tar', size: 1024, sequence: 1 }],
+    workingDir: {
+      path: `${OUTPUT_OP.mirrorDestination}/working-dir`,
+      exists: true,
+      entries: [
+        {
+          name: 'cluster-resources',
+          type: 'directory',
+          children: [{ name: 'idms-oc-mirror.yaml', type: 'file', size: 20 }],
+        },
+      ],
+    },
+  };
+
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/operations', (route: Route) => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== 'GET' || url.pathname !== '/api/operations') {
+        return route.fallback();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([OUTPUT_OP]),
+      });
+    });
+
+    await page.route(`**/api/operations/${OUTPUT_OP.id}/artifacts`, (route: Route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(ARTIFACTS_RESPONSE),
+      });
+    });
+
+    await page.goto('/operations');
+  });
+
+  test('Mirror output menu item shows the archive download link and working-dir file', async ({ page }) => {
+    const historyCard = page.locator('#operation-history-card');
+    const row = historyCard.locator('tbody tr').filter({ hasText: OUTPUT_OP.configFile });
+    await expect(row).toBeVisible({ timeout: 10000 });
+
+    await row.locator('button[aria-label^="Actions for "]').click();
+    await page.getByRole('menuitem', { name: 'Mirror output' }).click();
+
+    const outputCard = page.locator('#operation-output-card');
+    await expect(outputCard.getByRole('heading', { name: 'Mirror Output' })).toBeVisible({ timeout: 10000 });
+    await expect(outputCard.getByText('mirror_seq1_000000.tar')).toBeVisible();
+
+    const downloadLink = outputCard.getByRole('link', { name: 'Download' });
+    await expect(downloadLink).toHaveAttribute(
+      'href',
+      `/api/operations/${OUTPUT_OP.id}/archives/mirror_seq1_000000.tar`,
+    );
+
+    await outputCard.getByRole('tab', { name: 'working-dir' }).click();
+    await outputCard.getByText('cluster-resources').click();
+    await expect(outputCard.getByText('idms-oc-mirror.yaml')).toBeVisible();
+  });
+});
