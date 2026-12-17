@@ -1962,11 +1962,32 @@ app.delete('/api/operations/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const filepath = path.join(OPERATIONS_DIR, `${id}.json`);
+    const logFilepath = path.join(LOGS_DIR, `${id}.log`);
+
+    const operationsDirResolved = path.resolve(OPERATIONS_DIR);
+    const logsDirResolved = path.resolve(LOGS_DIR);
+    const resolvedFilepath = path.resolve(filepath);
+    const resolvedLogFilepath = path.resolve(logFilepath);
+
+    if (
+      !id ||
+      id.includes('..') || id.includes('/') || id.includes('\\') ||
+      !resolvedFilepath.startsWith(operationsDirResolved + path.sep) ||
+      !resolvedLogFilepath.startsWith(logsDirResolved + path.sep)
+    ) {
+      return res.status(400).json({ error: 'Invalid operation id' });
+    }
 
     let operation: OperationRecord | null = null;
     try {
       operation = await getOperation(id);
-    } catch { /* operation record missing or corrupt */ }
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error(`Error reading operation ${id} for deletion:`, error);
+        return res.status(500).json({ error: 'Failed to read operation record' });
+      }
+      // record genuinely does not exist; nothing to clean up beyond the files below
+    }
 
     // operation.status stays 'running' until the child process's close/error handler
     // updates it, which covers the window after /stop sends SIGTERM but before the
@@ -1996,7 +2017,7 @@ app.delete('/api/operations/:id', async (req: Request, res: Response) => {
     } catch { /* file may already be deleted */ }
 
     try {
-      await fsp.unlink(path.join(LOGS_DIR, `${id}.log`));
+      await fsp.unlink(logFilepath);
     } catch { /* log file may not exist */ }
 
     res.json({ message: 'Operation deleted successfully' });

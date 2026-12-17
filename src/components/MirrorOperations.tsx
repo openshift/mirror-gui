@@ -158,6 +158,13 @@ const FormGroupInfoLabel = ({
   </span>
 );
 
+// Matches the backend's per-run UUID mirror folder naming (server/mirrorArtifacts.ts).
+// Legacy runs predating per-run folders point at a shared directory (e.g. mirrors/default)
+// that the artifacts API always rejects, so those runs can't use the Mirror output view.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const hasPerRunMirrorOutput = (mirrorDestination?: string): boolean =>
+  !!mirrorDestination && UUID_RE.test(mirrorDestination.replace(/\/+$/, '').split('/').pop() || '');
+
 const sanitizeDigitsInput = (value: string): string => value.replace(/\D+/g, '');
 
 const parseNonNegativeInt = (value: string): number | null => {
@@ -1293,7 +1300,7 @@ const MirrorOperations: React.FC = () => {
                               Copy Location
                             </DropdownItem>
                           )}
-                          {op.status !== 'running' && op.mirrorDestination && (
+                          {op.status !== 'running' && hasPerRunMirrorOutput(op.mirrorDestination) && (
                             <DropdownItem
                               key={`${op.id}-output`}
                               icon={<FolderOpenIcon />}

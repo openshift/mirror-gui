@@ -61,6 +61,13 @@ interface Operation {
   mirrorDestination?: string;
 }
 
+// Matches the backend's per-run UUID mirror folder naming (server/mirrorArtifacts.ts).
+// Legacy runs predating per-run folders point at a shared directory (e.g. mirrors/default)
+// that the artifacts API always rejects, so those runs can't use the Mirror output view.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const hasPerRunMirrorOutput = (mirrorDestination?: string): boolean =>
+  !!mirrorDestination && UUID_RE.test(mirrorDestination.replace(/\/+$/, '').split('/').pop() || '');
+
 interface OperationDetails {
   imagesMirrored?: number;
   operatorsMirrored?: number;
@@ -444,10 +451,23 @@ const History: React.FC = () => {
             </div>
           </div>
 
-          {selectedOperation.mirrorDestination && selectedOperation.status !== 'running' && (
+          {selectedOperation.status !== 'running' && hasPerRunMirrorOutput(selectedOperation.mirrorDestination) && (
             <div className="pf-v6-u-mt-lg">
               <MirrorOutput operationId={selectedOperation.id} />
             </div>
+          )}
+
+          {selectedOperation.status !== 'running' && selectedOperation.mirrorDestination &&
+            !hasPerRunMirrorOutput(selectedOperation.mirrorDestination) && (
+            <Alert
+              variant="info"
+              isInline
+              isPlain
+              title="Mirror output isn't available for this run"
+              className="pf-v6-u-mt-lg"
+            >
+              This is a legacy run that shares a mirror folder with other runs, so its archive and working-dir files can&apos;t be browsed individually.
+            </Alert>
           )}
 
           <div className="pf-v6-u-mt-md" style={{ display: 'flex', justifyContent: 'flex-end' }}>

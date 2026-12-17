@@ -149,6 +149,36 @@ describe('Operations API', () => {
 
       await fs.promises.unlink(path.join(opsDir, `${runningId}.json`));
     });
+
+    it('does not delete a corrupt record file; returns an error instead', async () => {
+      const corruptDeleteId = 'test-corrupt-delete-op';
+      await fs.promises.writeFile(
+        path.join(opsDir, `${corruptDeleteId}.json`), '{"id":"corrupt-delete","name":"Trun',
+      );
+
+      const res = await request.delete(`/api/operations/${corruptDeleteId}`);
+      expect(res.status).toBe(500);
+
+      const stillOnDisk = await fs.promises.access(path.join(opsDir, `${corruptDeleteId}.json`))
+        .then(() => true, () => false);
+      expect(stillOnDisk).toBe(true);
+
+      await fs.promises.unlink(path.join(opsDir, `${corruptDeleteId}.json`));
+    });
+
+    it('rejects a traversal id instead of deleting files outside operations/logs dirs', async () => {
+      const storageDir = path.dirname(opsDir);
+      const victimPath = path.join(storageDir, 'victim.log');
+      await fs.promises.writeFile(victimPath, 'do not delete me');
+
+      const res = await request.delete('/api/operations/..%2Fvictim');
+      expect(res.status).toBe(400);
+
+      const stillThere = await fs.promises.access(victimPath).then(() => true, () => false);
+      expect(stillThere).toBe(true);
+
+      await fs.promises.unlink(victimPath);
+    });
   });
 
   describe('operation file resilience', () => {
