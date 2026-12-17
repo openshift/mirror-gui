@@ -2013,12 +2013,16 @@ app.delete('/api/operations/:id', async (req: Request, res: Response) => {
     }
 
     try {
-      await fsp.unlink(filepath);
-    } catch { /* file may already be deleted */ }
+      await fsp.unlink(logFilepath);
+    } catch (logError: unknown) {
+      if ((logError as NodeJS.ErrnoException).code !== 'ENOENT') throw logError;
+    }
 
     try {
-      await fsp.unlink(logFilepath);
-    } catch { /* log file may not exist */ }
+      await fsp.unlink(filepath);
+    } catch (recordError: unknown) {
+      if ((recordError as NodeJS.ErrnoException).code !== 'ENOENT') throw recordError;
+    }
 
     res.json({ message: 'Operation deleted successfully' });
   } catch {
