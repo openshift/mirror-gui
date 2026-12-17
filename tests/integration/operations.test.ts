@@ -131,6 +131,81 @@ describe('Operations API', () => {
       expect(res.status).toBe(200);
       expect(res.body.message).toContain('success');
     });
+
+    it('rejects deleting an operation that is still running', async () => {
+      const runningId = 'test-still-running-op';
+      await seedOp(runningId, {
+        id: runningId, name: 'Still Running Op', configFile: 'running.yaml',
+        status: 'running', startedAt: new Date().toISOString(), logs: [],
+      });
+
+      const res = await request.delete(`/api/operations/${runningId}`);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBeDefined();
+
+      const stillThere = (await request.get('/api/operations')).body
+        .find((o: { id: string }) => o.id === runningId);
+      expect(stillThere).toBeTruthy();
+
+      await fs.promises.unlink(path.join(opsDir, `${runningId}.json`));
+    });
+
+    it('does not delete a corrupt record file; returns an error instead', async () => {
+      const corruptDeleteId = 'test-corrupt-delete-op';
+      await fs.promises.writeFile(
+        path.join(opsDir, `${corruptDeleteId}.json`), '{"id":"corrupt-delete","name":"Trun',
+      );
+
+      const res = await request.delete(`/api/operations/${corruptDeleteId}`);
+      expect(res.status).toBe(500);
+
+      const stillOnDisk = await fs.promises.access(path.join(opsDir, `${corruptDeleteId}.json`))
+        .then(() => true, () => false);
+      expect(stillOnDisk).toBe(true);
+
+      await fs.promises.unlink(path.join(opsDir, `${corruptDeleteId}.json`));
+    });
+
+    it('rejects a traversal id instead of deleting files outside operations/logs dirs', async () => {
+      const storageDir = path.dirname(opsDir);
+      const victimPath = path.join(storageDir, 'victim.log');
+      await fs.promises.writeFile(victimPath, 'do not delete me');
+
+      const res = await request.delete('/api/operations/..%2Fvictim');
+      expect(res.status).toBe(400);
+
+      const stillThere = await fs.promises.access(victimPath).then(() => true, () => false);
+      expect(stillThere).toBe(true);
+
+      await fs.promises.unlink(victimPath);
+    });
+
+    it('propagates a non-ENOENT log removal failure and keeps the record for retry', async () => {
+      const permFailId = 'test-log-unlink-fails-op';
+      await seedOp(permFailId, {
+        id: permFailId, name: 'Log Unlink Fails Op', configFile: 'ops-test-config.yaml',
+        status: 'success', startedAt: new Date().toISOString(), logs: [],
+      });
+
+      const logsDir = path.join(process.env.STORAGE_DIR!, 'logs');
+      const logPath = path.join(logsDir, `${permFailId}.log`);
+      await fs.promises.writeFile(logPath, 'some logs');
+      // Removing write permission on the directory makes unlink() of the log fail with EACCES.
+      await fs.promises.chmod(logsDir, 0o555);
+
+      try {
+        const res = await request.delete(`/api/operations/${permFailId}`);
+        expect(res.status).toBe(500);
+
+        const recordStillThere = await fs.promises.access(path.join(opsDir, `${permFailId}.json`))
+          .then(() => true, () => false);
+        expect(recordStillThere).toBe(true);
+      } finally {
+        await fs.promises.chmod(logsDir, 0o755);
+        await fs.promises.unlink(logPath).catch(() => {});
+        await fs.promises.unlink(path.join(opsDir, `${permFailId}.json`)).catch(() => {});
+      }
+    });
   });
 
   describe('operation file resilience', () => {

@@ -33,6 +33,7 @@ Runs the following steps in order:
 | File                       | Tests | Description                                                                                                     |
 | -------------------------- | ----- | --------------------------------------------------------------------------------------------------------------- |
 | `catalogChannels.test.ts`  | 6     | `getChannelObjectsFromGeneratedOperator` -- handles undefined, empty, string, mixed, and invalid channel inputs |
+| `mirrorArtifacts.test.ts`  | 19    | Archive names, working-dir walk, file preview limits, and the per-run mirror directory path check              |
 | `pathAvailability.test.ts` | 4     | `isPathAvailable` -- writable paths, missing paths under writable parents, read-only ancestors                  |
 | `utils.test.ts`            | 36    | `parseOcMirrorVersion`, `formatDuration`, `formatBytes`, `sanitizeFilename`, and other utility functions        |
 
@@ -55,6 +56,7 @@ Server API tests using Supertest against the Express server. Each suite starts a
 | `settings.test.ts`            | 4     | Settings API -- registries list, cache cleanup, `POST /api/registries/verify` validation                   |
 | `system.test.ts`              | 3     | System API -- path availability, system info (oc-mirror version, architecture, disk space), system status |
 | `pullSecret.test.ts`          | 11    | Pull secret API -- status, content, save/validate, delete, system status / hostDataDir                     |
+| `mirrorArtifacts.test.ts`     | 10    | Per-run artifacts -- archive list, tar download, working-dir preview, rejected paths, UUID folder on start |
 | `mirrorFolders.test.ts`       | 3     | `GET` / `POST /api/mirror-folders` -- list folders, reject invalid names, create folder                    |
 | `catalogSync.test.ts`         | 3     | Catalog sync -- `GET /api/catalogs/sync/status`, `DELETE /api/catalogs/sync/data`, `POST` when script missing |
 
@@ -81,7 +83,7 @@ Runs Playwright browser tests using headless Chromium (port 3001 in CI via dev s
 | `navigation.spec.ts`         | 12    | App loads, page title, sidebar nav items with correct routing, masthead title and version badge, sidebar toggle collapse/expand/persistence, dark theme class, logo image   |
 | `dashboard.spec.ts`          | 4     | Dashboard shows environment overview, operation stats cards, recent operations section, quick action buttons                    |
 | `mirrorConfig.spec.ts`       | 9     | Mirror Configuration page -- platform channels, operators (FieldBuilder + TypeaheadSelect), additional images, YAML preview, save/download, inline validation, digest toggle, load configuration   |
-| `mirrorOperations.spec.ts`   | 8     | Mirror Operations page -- config file selector, start/run controls, operation table, filter dropdown with status options, select all checkbox, Delete All button |
+| `mirrorOperations.spec.ts`   | 23    | Mirror Operations page -- config selector, per-run storage note, operation table, status filter, select all, Delete All, Mirror output archive download link and working-dir file |
 | `history.spec.ts`            | 6     | History page -- title, filter controls, Export CSV button, filter dropdown with status options, select all checkbox, Delete All button |
 | `settings.spec.ts`           | 5     | Settings page -- Pull Secret/Registry/Cache/Sync Catalogs tabs, key fields visible, sync and clear buttons                       |
 | `configToOperations.spec.ts` | 1     | End-to-end workflow -- saves a YAML config via API, navigates to operations page, confirms it appears                          |
@@ -140,7 +142,7 @@ npm run audit:fetch-catalogs
 | Unit             | 3      | 46         |
 | Integration      | 13     | 71         |
 | Scripts          | 3      | 103        |
-| E2E (Playwright) | 8      | 51         |
-| **Total**        | **27** | **271**    |
+| E2E (Playwright) | 8      | 52         |
+| **Total**        | **27** | **272**    |
 
 

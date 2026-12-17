@@ -610,36 +610,27 @@ Start a new mirror operation.
 **Request Body:**
 ```json
 {
-  "name": "Operation Name",
-  "configId": "config-id",
-  "mirrorDestinationSubdir": "default"
+  "configFile": "my-config.yaml"
 }
 ```
 
 **Request Parameters:**
-- `name` (string, required): Name for the operation
-- `configId` (string, required): Configuration file name (e.g., "my-config.yaml")
-- `mirrorDestinationSubdir` (string, optional): Subdirectory name within `/app/data/mirrors/` where mirror files will be saved. 
-  - If not provided or empty, defaults to `default`
-  - Must be alphanumeric with dashes and underscores only (no slashes or special characters)
-  - Examples: `default`, `odf`, `production`, `test-123`
+- `configFile` (string, required): Configuration file name (e.g., "my-config.yaml"). Must be a basename already saved under `data/configs/`; no path separators or `..`.
+- `mirrorDestinationSubdir` (string, optional, deprecated): Still validated for backward compatibility (alphanumeric, dashes, underscores only; no slashes or `..`) but it is **not** used to choose the output directory. Every run is written to its own `data/mirrors/<operation-uuid>/` folder, created before `oc-mirror` starts. This is because oc-mirror v2 deletes every `mirror_*.tar` file already in its destination directory at the start of a run — a shared or chosen folder would destroy the previous run's archive.
+- `optionalFlags` (object, optional): see below.
 
 **Response:**
 ```json
 {
-  "success": true,
-  "data": {
-    "id": "operation-id",
-    "message": "Operation started successfully",
-    "mirrorDestination": "/app/data/mirrors/default"
-  }
+  "message": "Operation started successfully",
+  "operationId": "a1b2c3d4-e5f6-4789-a123-0123456789ab",
+  "mirrorDestination": "/app/data/mirrors/a1b2c3d4-e5f6-4789-a123-0123456789ab"
 }
 ```
 
 **Error Response (Invalid Subdirectory):**
 ```json
 {
-  "success": false,
   "error": "Subdirectory name contains invalid characters",
   "provided": "invalid/path",
   "help": "Use only letters, numbers, dashes (-), and underscores (_)"
@@ -649,9 +640,8 @@ Start a new mirror operation.
 **Error Response (Permission Denied):**
 ```json
 {
-  "success": false,
   "error": "Mirror destination directory exists but is not writable",
-  "path": "/app/data/mirrors/custom",
+  "path": "/app/data/mirrors/a1b2c3d4-e5f6-4789-a123-0123456789ab",
   "code": "EACCES",
   "details": "Permission denied",
   "help": "The directory exists but the container cannot write to it. Check permissions on the host."
@@ -659,9 +649,10 @@ Start a new mirror operation.
 ```
 
 **Notes:**
-- Mirror archives are saved persistently to the host filesystem at `data/mirrors/{subdirectory}/` on the host
+- Mirror archives and the oc-mirror working directory are saved persistently to the host filesystem at `data/mirrors/<operation-uuid>/` on the host
+- A copy of the ImageSetConfiguration used for the run is written into that same folder; the original under `data/configs/` is untouched
 - Files survive container restarts
-- The full host path is displayed in the operation details after completion
+- The full host path is available via `GET /api/operations/:id/artifacts` and in the operation record (`mirrorDestination`)
 
 #### GET /api/operations/:id/details
 Get detailed information about a specific operation.
@@ -717,6 +708,76 @@ Get real-time operation log stream (Server-Sent Events).
 **Response:** Server-Sent Events stream
 
 **Note:** Logs are persisted to `data/logs/` directory and survive container restarts.
+
+#### GET /api/operations/:id/artifacts
+List the run's archives and oc-mirror `working-dir` tree. Works for successful, failed, and stopped runs — a failure often has a `working-dir` and logs but no tar, which is a valid (not an error) result.
+
+**Parameters:**
+- `id`: Operation ID
+
+**Response:**
+```json
+{
+  "operationId": "a1b2c3d4-e5f6-4789-a123-0123456789ab",
+  "configFile": "my-config.yaml",
+  "mirrorDestination": "/app/data/mirrors/a1b2c3d4-e5f6-4789-a123-0123456789ab",
+  "archives": [
+    { "name": "mirror_000001.tar", "size": 123456, "sequence": 1 }
+  ],
+  "workingDir": {
+    "path": "/app/data/mirrors/a1b2c3d4-e5f6-4789-a123-0123456789ab/working-dir",
+    "exists": true,
+    "entries": [
+      { "name": "cluster-resources", "type": "directory", "children": [
+        { "name": "idms-oc-mirror.yaml", "type": "file", "size": 512 }
+      ] },
+      { "name": "logs", "type": "directory", "children": [
+        { "name": "mirroring_error.log", "type": "file", "size": 2048 }
+      ] }
+    ]
+  }
+}
+```
+
+- `archives` is `[]` when the run produced no tar (e.g. a failed run) — this is not an error.
+- `workingDir.exists` is `false` and `entries` is `[]` when the `working-dir` folder is absent.
+
+**Errors:**
+- `404 { "error": "Operation not found" }` — unknown operation id.
+- `400 { "error": "Invalid mirror destination" }` — the operation's `mirrorDestination` does not resolve to exactly `data/mirrors/<id>` (for example it points at the legacy shared `data/mirrors/default` folder).
+
+#### GET /api/operations/:id/archives/:filename
+Download one archive part from the run's mirror folder. This is a plain browser `GET`; it does not require the `X-Mirror-Gui-Request` header.
+
+**Parameters:**
+- `id`: Operation ID
+- `filename`: Archive basename, must match `^mirror_[0-9]{6}\.tar$`
+
+**Response:** Streams the file with `Content-Type: application/x-tar`, `Content-Disposition: attachment; filename="<name>"`, and `Content-Length` set from the file size.
+
+**Errors:**
+- `400` — `filename` is not a bare name matching the archive pattern.
+- `404` — operation not found, or no such file directly inside the operation's mirror folder.
+
+#### GET /api/operations/:id/working-dir/file
+Read one text file from the run's `working-dir` for preview (manifests, oc-mirror logs).
+
+**Query Parameters:**
+- `path` (string, required): path relative to `working-dir`, e.g. `cluster-resources/idms-oc-mirror.yaml`. No absolute paths, `..`, or backslashes.
+
+**Response:**
+```json
+{
+  "path": "cluster-resources/idms-oc-mirror.yaml",
+  "content": "apiVersion: ...\n"
+}
+```
+
+**Errors:**
+- `400` — missing/invalid `path`, or the operation's `mirrorDestination` fails the `data/mirrors/<id>` prefix check.
+- `404` — operation not found, or the file does not exist / is a symlink / escapes `working-dir`.
+- `413` — file is larger than 1 MiB; it is not read.
+- `415` — file extension is not one of `.yaml`, `.yml`, `.json`, `.log`, `.txt`, `.md`.
 
 #### POST /api/operations/:id/stop
 Stop a running operation.
@@ -986,18 +1047,22 @@ curl -X POST http://localhost:3000/api/mirror-folders \
 # Download a saved configuration YAML (URL-encode the filename if needed)
 curl -OJ "http://localhost:3000/api/config/download/my-config.yaml"
 
-# Start an operation with default mirror destination
+# Start an operation (output goes to data/mirrors/<returned operationId>/)
 curl -X POST http://localhost:3000/api/operations/start \
   -H "Content-Type: application/json" \
-  -d '{"name": "My Operation", "configId": "my-config.yaml"}'
-
-# Start an operation with custom mirror destination subdirectory
-curl -X POST http://localhost:3000/api/operations/start \
-  -H "Content-Type: application/json" \
-  -d '{"name": "My Operation", "configId": "my-config.yaml", "mirrorDestinationSubdir": "odf"}'
+  -d '{"configFile": "my-config.yaml"}'
 
 # Get operation logs
 curl http://localhost:3000/api/operations/operation-123/logs
+
+# List archives and the working-dir tree for a run
+curl http://localhost:3000/api/operations/operation-123/artifacts
+
+# Download one archive part
+curl -OJ http://localhost:3000/api/operations/operation-123/archives/mirror_000001.tar
+
+# Preview a manifest or log from the run's working-dir
+curl "http://localhost:3000/api/operations/operation-123/working-dir/file?path=cluster-resources/idms-oc-mirror.yaml"
 
 # Check pull secret status
 curl http://localhost:3000/api/pull-secret/status
@@ -1026,30 +1091,20 @@ curl -X POST http://localhost:3000/api/cache/cleanup
 const response = await fetch('/api/operators');
 const data = await response.json();
 
-// Start operation with default mirror destination
+// Start an operation (output goes to data/mirrors/<operationId>/)
 const startResponse = await fetch('/api/operations/start', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json'
   },
   body: JSON.stringify({
-    name: 'My Operation',
-    configId: 'my-config.yaml'
+    configFile: 'my-config.yaml'
   })
 });
+const { operationId } = await startResponse.json();
 
-// Start operation with custom mirror destination subdirectory
-const startResponseCustom = await fetch('/api/operations/start', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    name: 'ODF Mirror Operation',
-    configId: 'odf-config.yaml',
-    mirrorDestinationSubdir: 'odf'
-  })
-});
+// List archives and the working-dir tree once the run finishes
+const artifacts = await fetch(`/api/operations/${operationId}/artifacts`).then(r => r.json());
 
 // Check health
 const healthResponse = await fetch('/api/health');

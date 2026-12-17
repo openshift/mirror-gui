@@ -12,7 +12,6 @@ import {
   MenuToggle,
   InputGroup,
   InputGroupItem,
-  TextInput,
   Button,
   Label,
   Modal,
@@ -56,14 +55,13 @@ import {
   OutlinedClockIcon,
   EllipsisVIcon,
   AngleUpIcon,
-  PlusCircleIcon,
-  CheckIcon,
-  TimesIcon,
   TrashAltIcon,
   SearchIcon,
+  FolderOpenIcon,
 } from '@patternfly/react-icons';
 import { Table, Thead, Tbody, Tr, Th, Td } from '@patternfly/react-table';
 import { useAlerts } from '../AlertContext';
+import MirrorOutput from './MirrorOutput';
 
 interface ConfigFile {
   name: string;
@@ -159,6 +157,13 @@ const FormGroupInfoLabel = ({
     </Popover>
   </span>
 );
+
+// Matches the backend's per-run UUID mirror folder naming (server/mirrorArtifacts.ts).
+// Legacy runs predating per-run folders point at a shared directory (e.g. mirrors/default)
+// that the artifacts API always rejects, so those runs can't use the Mirror output view.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const hasPerRunMirrorOutput = (mirrorDestination?: string): boolean =>
+  !!mirrorDestination && UUID_RE.test(mirrorDestination.replace(/\/+$/, '').split('/').pop() || '');
 
 const sanitizeDigitsInput = (value: string): string => value.replace(/\D+/g, '');
 
@@ -311,14 +316,10 @@ const MirrorOperations: React.FC = () => {
   const [logStream, setLogStream] = useState<EventSource | null>(null);
   const [loading, setLoading] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
+  const [outputOperationId, setOutputOperationId] = useState<string | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteFilename, setDeleteFilename] = useState('');
   const [deleteOperationId, setDeleteOperationId] = useState<string | null>(null);
-  const [mirrorDestinationSubdir, setMirrorDestinationSubdir] = useState('');
-  const [availableFolders, setAvailableFolders] = useState<string[]>([]);
-  const [folderSelectOpen, setFolderSelectOpen] = useState(false);
-  const [folderCreateMode, setFolderCreateMode] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
   const [showStopModal, setShowStopModal] = useState(false);
   const [stopOperationId, setStopOperationId] = useState<string | null>(null);
   const [kebabOpen, setKebabOpen] = useState<Record<string, boolean>>({});
@@ -428,33 +429,6 @@ const MirrorOperations: React.FC = () => {
     }
   }, []);
 
-  const fetchFolders = useCallback(async () => {
-    try {
-      const response = await axios.get<{ folders: string[] }>('/api/mirror-folders');
-      setAvailableFolders(response.data.folders ?? []);
-    } catch (error) {
-      console.error('Error fetching mirror folders:', error);
-      setAvailableFolders([]);
-    }
-  }, []);
-
-  const confirmCreateFolder = useCallback(async (name: string) => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    try {
-      await axios.post('/api/mirror-folders', { name: trimmed });
-      await fetchFolders();
-      setMirrorDestinationSubdir(trimmed);
-      addSuccessAlert(`Folder "${trimmed}" created`);
-    } catch (error: unknown) {
-      const err = error as { response?: { data?: { error?: string } }; message?: string };
-      addDangerAlert(`Failed to create folder: ${err.response?.data?.error || err.message}`);
-    }
-    setFolderCreateMode(false);
-    setNewFolderName('');
-    setFolderSelectOpen(false);
-  }, [fetchFolders, addSuccessAlert, addDangerAlert]);
-
   const fetchOperations = useCallback(async () => {
     try {
       const response = await axios.get('/api/operations');
@@ -500,11 +474,10 @@ const MirrorOperations: React.FC = () => {
   useEffect(() => {
     fetchOperations();
     fetchConfigurations();
-    void fetchFolders();
     axios.get('/api/system/info').then(res => setHostDataDir(res.data.hostDataDir || '')).catch(() => {});
     const interval = setInterval(fetchOperations, 5000);
     return () => clearInterval(interval);
-  }, [fetchOperations, fetchConfigurations, fetchFolders]);
+  }, [fetchOperations, fetchConfigurations]);
 
   useEffect(() => {
     operationsRef.current = operations;
@@ -567,7 +540,6 @@ const MirrorOperations: React.FC = () => {
       setLoading(true);
       const response = await axios.post('/api/operations/start', {
         configFile: selectedConfig,
-        mirrorDestinationSubdir: mirrorDestinationSubdir.trim() || undefined,
         ...(Object.keys(optionalFlagsPayload).length > 0
           ? { optionalFlags: optionalFlagsPayload }
           : {}),
@@ -576,8 +548,6 @@ const MirrorOperations: React.FC = () => {
       addSuccessAlert('Operation started successfully!');
       setShowLogs(true);
       fetchOperations();
-      void fetchFolders();
-      setMirrorDestinationSubdir('');
 
       if (response.data.status === 'running') {
         const logInterval = setInterval(async () => {
@@ -870,99 +840,11 @@ const MirrorOperations: React.FC = () => {
             </InputGroup>
           </FormGroup>
 
+          <p className="pf-v6-u-color-200 pf-v6-u-mt-md">
+            Each run is stored in its own folder under <code>data/mirrors/</code> and can be downloaded from the operation row once it finishes.
+          </p>
+
           <Flex alignItems={{ default: 'alignItemsFlexEnd' }} className="pf-v6-u-mt-md">
-            <FlexItem>
-              <FormGroup
-                label={
-                  <FormGroupInfoLabel
-                    text="Mirror Destination Folder"
-                    ariaLabel="More info about mirror destination folder"
-                    bodyContent="Mirror output is saved to data/mirrors/<folder>. Defaults to &quot;default&quot; if unchanged. Select an existing folder or create a new one from the dropdown."
-                  />
-                }
-                fieldId="mirror-subdir"
-              >
-                <Select
-                  id="mirror-subdir"
-                  isOpen={folderSelectOpen}
-                  selected={mirrorDestinationSubdir || undefined}
-                  onSelect={(_e, val) => {
-                    if (val === '__create__') return;
-                    setMirrorDestinationSubdir(val as string);
-                    setFolderSelectOpen(false);
-                  }}
-                  onOpenChange={(open) => {
-                    setFolderSelectOpen(open);
-                    if (!open) {
-                      setFolderCreateMode(false);
-                      setNewFolderName('');
-                    }
-                  }}
-                  toggle={(toggleRef) => (
-                    <MenuToggle
-                      ref={toggleRef}
-                      onClick={() => setFolderSelectOpen((prev) => !prev)}
-                      isExpanded={folderSelectOpen}
-                      style={{ width: '250px' }}
-                    >
-                      {mirrorDestinationSubdir || 'default'}
-                    </MenuToggle>
-                  )}
-                >
-                  {folderCreateMode ? (
-                    <div style={{ padding: 'var(--pf-t--global--spacer--sm)', display: 'flex', gap: 'var(--pf-t--global--spacer--xs)' }}>
-                      <TextInput
-                        aria-label="New folder name"
-                        placeholder="Enter folder name"
-                        value={newFolderName}
-                        onChange={(_e, v) => setNewFolderName(v)}
-                        autoFocus
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && newFolderName.trim()) {
-                            void confirmCreateFolder(newFolderName);
-                          }
-                          if (e.key === 'Escape') {
-                            setFolderCreateMode(false);
-                            setNewFolderName('');
-                          }
-                        }}
-                      />
-                      <Button
-                        variant="plain"
-                        icon={<CheckIcon />}
-                        isDisabled={!newFolderName.trim()}
-                        onClick={() => void confirmCreateFolder(newFolderName)}
-                      />
-                      <Button
-                        variant="plain"
-                        icon={<TimesIcon />}
-                        onClick={() => {
-                          setFolderCreateMode(false);
-                          setNewFolderName('');
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <SelectList>
-                      {availableFolders.map((folder) => (
-                        <SelectOption key={folder} value={folder}>{folder}</SelectOption>
-                      ))}
-                      {availableFolders.length > 0 && <Divider />}
-                      <SelectOption
-                        value="__create__"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setFolderCreateMode(true);
-                          setNewFolderName('');
-                        }}
-                      >
-                        <PlusCircleIcon className="pf-v6-u-mr-xs" /> Create new folder...
-                      </SelectOption>
-                    </SelectList>
-                  )}
-                </Select>
-              </FormGroup>
-            </FlexItem>
             <FlexItem>
               <ExpandableSectionToggle
                 isExpanded={advancedOptionsExpanded}
@@ -1418,6 +1300,21 @@ const MirrorOperations: React.FC = () => {
                               Copy Location
                             </DropdownItem>
                           )}
+                          {op.status !== 'running' && hasPerRunMirrorOutput(op.mirrorDestination) && (
+                            <DropdownItem
+                              key={`${op.id}-output`}
+                              icon={<FolderOpenIcon />}
+                              onClick={() => {
+                                setKebabOpen((prev) => ({ ...prev, [op.id]: false }));
+                                setOutputOperationId(op.id);
+                                setTimeout(() => {
+                                  document.getElementById('operation-output-card')?.scrollIntoView({ behavior: 'smooth' });
+                                }, 100);
+                              }}
+                            >
+                              Mirror output
+                            </DropdownItem>
+                          )}
                           <Divider key={`${op.id}-div`} component="li" />
                           {op.status === 'running' && (
                             <DropdownItem
@@ -1482,6 +1379,30 @@ const MirrorOperations: React.FC = () => {
         </Card>
       )}
 
+      {outputOperationId && operations.find((op) => op.id === outputOperationId && op.status !== 'running') && (
+        <Card className="pf-v6-u-mt-lg" id="operation-output-card">
+          <CardHeader>
+            <Flex justifyContent={{ default: 'justifyContentSpaceBetween' }} alignItems={{ default: 'alignItemsCenter' }}>
+              <FlexItem>
+                <CardTitle>
+                  <Title headingLevel="h4">
+                    Mirror Output
+                  </Title>
+                </CardTitle>
+              </FlexItem>
+              <FlexItem>
+                <Button variant="secondary" icon={<AngleUpIcon />} onClick={scrollToOperations}>
+                  Back to Top
+                </Button>
+              </FlexItem>
+            </Flex>
+          </CardHeader>
+          <CardBody>
+            <MirrorOutput operationId={outputOperationId} />
+          </CardBody>
+        </Card>
+      )}
+
       <Modal
         variant={ModalVariant.small}
         isOpen={showDeleteModal}
@@ -1504,7 +1425,7 @@ const MirrorOperations: React.FC = () => {
           ) : (
             <>
               <p>
-                Are you sure you want to delete the record for operation <span style={{ fontWeight: 600 }}>&quot;{deleteOperationId}&quot;</span>? The operation logs will be permanently removed.
+                Are you sure you want to delete the record for operation <span style={{ fontWeight: 600 }}>&quot;{deleteOperationId}&quot;</span>? This removes the operation record, the GUI log, and that run&apos;s per-run archive folder (not the saved configuration YAML). Legacy runs that share the default mirror folder keep their files.
               </p>
               <Alert variant="warning" isInline isPlain title="This action cannot be undone." className="pf-v6-u-mt-md" />
             </>
@@ -1543,7 +1464,7 @@ const MirrorOperations: React.FC = () => {
             <strong>
               {bulkDeleteTarget === 'all' ? 'all' : bulkDeleteCount}
             </strong>{' '}
-            operation{bulkDeleteCount !== 1 ? 's' : ''}? This action cannot be undone.
+            operation{bulkDeleteCount !== 1 ? 's' : ''}? This removes each operation record, its GUI log, and its per-run archive folder (not the saved configuration YAML). Legacy runs that share the default mirror folder keep their files.
           </p>
         </ModalBody>
         <ModalFooter>
