@@ -3,6 +3,7 @@ import path from 'path';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { getTestApp } from './helpers/testApp.js';
 import { UI_REQUEST_HEADER } from '../uiRequestHeader.js';
+import { __routeTestHooks } from '../../server/index.js';
 
 const syncScriptPath = path.resolve(
   import.meta.dirname,
@@ -32,6 +33,25 @@ describe('Catalog sync API', () => {
     const res = await request.delete('/api/catalogs/sync/data');
     expect(res.status).toBe(200);
     expect(res.body.message).toMatch(/no synced catalog data to clear/i);
+  });
+
+  it('DELETE /api/catalogs/sync/data returns 409 and keeps the data while a sync is running', async () => {
+    // A running sync (or its seeding copy) writes into this directory; emptying it then would
+    // leave the sync working on a partial tree.
+    const runtimeDir = path.join(process.env.STORAGE_DIR!, 'catalog-data');
+    const indexPath = path.join(runtimeDir, 'catalog-index.json');
+    await fs.promises.mkdir(runtimeDir, { recursive: true });
+    await fs.promises.writeFile(indexPath, JSON.stringify({ catalogs: [] }));
+    __routeTestHooks.forceSyncRunning = true;
+    try {
+      const res = await request.delete('/api/catalogs/sync/data');
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/sync is running/i);
+      expect(fs.existsSync(indexPath)).toBe(true);
+    } finally {
+      __routeTestHooks.forceSyncRunning = false;
+      await fs.promises.rm(runtimeDir, { recursive: true, force: true });
+    }
   });
 
   it('POST /api/catalogs/sync returns 500 when sync script is missing', async () => {
