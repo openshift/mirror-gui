@@ -181,4 +181,32 @@ mirror:
     await expect(page.getByText('mirror.operators[0].catalog must be a non-empty string')).toBeVisible({ timeout: 10000 });
     await expect(page.getByText('Valid ImageSetConfiguration detected')).toHaveCount(0);
   });
+
+  test('a bad-extension pick right after a valid upload leaves no summary or enabled load action', async ({ page }) => {
+    const valid = `apiVersion: mirror.openshift.io/v2alpha1
+kind: ImageSetConfiguration
+mirror:
+  operators:
+    - catalog: registry.redhat.io/redhat/redhat-operator-index:v4.20
+      packages:
+        - name: alpha
+`;
+    // Delay file reads so the valid read is still pending when the bad pick happens.
+    await page.addInitScript(() => {
+      const original = FileReader.prototype.readAsText;
+      FileReader.prototype.readAsText = function (this: FileReader, blob: Blob) {
+        setTimeout(() => original.call(this, blob), 300);
+      };
+    });
+    await page.reload();
+    await page.getByRole('tab', { name: /load configuration/i }).click();
+    const input = page.locator('input[type="file"]');
+    await input.setInputFiles({ name: 'ok.yaml', mimeType: 'text/yaml', buffer: Buffer.from(valid) });
+    await input.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+
+    await expect(page.getByText('Please upload a YAML file (.yaml or .yml)')).toBeVisible({ timeout: 10000 });
+    await page.waitForTimeout(800);
+    await expect(page.getByText('Valid ImageSetConfiguration detected')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /load into editor/i })).toBeDisabled();
+  });
 });

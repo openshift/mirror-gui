@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axios from 'axios';
 import YAML from 'yaml';
 import { useAlerts } from '../AlertContext';
@@ -482,6 +482,8 @@ const MirrorConfig: React.FC = () => {
   const [parsedUpload, setParsedUpload] = useState<Record<string, any> | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [isUploadLoading, setIsUploadLoading] = useState(false);
+  // The read whose result may still update state; null when no read is current.
+  const activeReadRef = useRef<FileReader | null>(null);
 
   const [useDigestRef, setUseDigestRef] = useState(false);
 
@@ -1300,6 +1302,8 @@ const MirrorConfig: React.FC = () => {
   };
 
   const resetUploadState = () => {
+    activeReadRef.current = null;
+    setIsUploadLoading(false);
     setUploadFilename('');
     setUploadedContent('');
     setParsedUpload(null);
@@ -1341,6 +1345,8 @@ const MirrorConfig: React.FC = () => {
   const handleFileChange = (_: any, file: File) => {
     if (!file) return;
     if (!file.name.endsWith('.yaml') && !file.name.endsWith('.yml')) {
+      activeReadRef.current = null;
+      setIsUploadLoading(false);
       setUploadError('Please upload a YAML file (.yaml or .yml)');
       setParsedUpload(null);
       return;
@@ -1348,13 +1354,17 @@ const MirrorConfig: React.FC = () => {
     setUploadFilename(file.name);
     setIsUploadLoading(true);
     const reader = new FileReader();
+    activeReadRef.current = reader;
     reader.onload = e => {
+      if (activeReadRef.current !== reader) return;
       const content = e.target?.result as string;
       setUploadedContent(content);
       parseYAMLContent(content);
       setIsUploadLoading(false);
     };
     reader.onerror = () => {
+      if (activeReadRef.current !== reader) return;
+      setUploadedContent('');
       setUploadError(`Failed to read ${file.name}: ${reader.error?.message ?? 'unknown error'}`);
       setParsedUpload(null);
       setIsUploadLoading(false);
