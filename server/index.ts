@@ -1,4 +1,4 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express, { type Express, Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { exec, spawn, ChildProcess } from 'child_process';
@@ -53,6 +53,14 @@ const OPTIONAL_FLAG_KEYS = new Set([
   'retryDelay',
   'retryTimes',
 ]);
+
+/**
+ * Allow-list for configuration filenames received from clients: letters,
+ * digits, spaces and `._()+-`, not starting with a dot or space. This keeps
+ * names like "my config (1).yaml" working while rejecting path separators,
+ * NUL and other control characters.
+ */
+const CONFIG_FILENAME_PATTERN = /^[\p{L}\p{N}_()+-][\p{L}\p{N} ._()+-]*$/u;
 
 /** Accept Go-style durations used by oc-mirror: "30s", "10m", "10m30s". */
 function parseDurationToSeconds(value: string): number | null {
@@ -225,7 +233,7 @@ interface RunningProcess {
   child: ChildProcess;
 }
 
-const app = express();
+const app: Express = express();
 export { app };
 const PORT = Number(process.env.PORT) || 3001;
 const BIND_HOST = process.env.BIND_HOST || '127.0.0.1';
@@ -543,7 +551,7 @@ async function getSystemHealth(): Promise<string> {
 
 let preFetchedCatalogData: PreFetchedCatalogData | null = null;
 const RUNTIME_CATALOG_DIR = path.join(STORAGE_DIR, 'catalog-data');
-const BUILTIN_CATALOG_DIR = path.join(__dirname, '../catalog-data');
+const BUILTIN_CATALOG_DIR = process.env.OC_MIRROR_CATALOG_DATA_DIR || path.join(__dirname, '../catalog-data');
 
 async function resolveCatalogDataDir(): Promise<string> {
   const runtimeIndex = path.join(RUNTIME_CATALOG_DIR, 'catalog-index.json');
@@ -1009,7 +1017,14 @@ app.post('/api/pull-secret', async (req: Request, res: Response) => {
       return;
     }
 
-    await fsp.writeFile(AUTHFILE_PATH, content, 'utf8');
+    // writeFile's mode only applies on creation, so tighten an existing file
+    // before the new credentials land in it.
+    try {
+      await fsp.chmod(AUTHFILE_PATH, 0o600);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    await fsp.writeFile(AUTHFILE_PATH, content, { encoding: 'utf8', mode: 0o600 });
     pullSecretPath = AUTHFILE_PATH;
     pullSecretDetected = true;
     console.log(`Pull secret saved to: ${AUTHFILE_PATH}`);
@@ -1242,6 +1257,14 @@ app.post('/api/config/upload', async (req: Request, res: Response) => {
       return res.status(400).json({ error: `Invalid YAML: ${(yamlError as Error).message}` });
     }
 
+    if (
+      typeof filename !== 'string' ||
+      !CONFIG_FILENAME_PATTERN.test(filename) ||
+      filename.includes('..')
+    ) {
+      return res.status(400).json({ error: 'Invalid filename' });
+    }
+
     const finalFilename = filename.endsWith('.yaml') || filename.endsWith('.yml')
       ? filename
       : `${filename}.yaml`;
@@ -1253,6 +1276,7 @@ app.post('/api/config/upload', async (req: Request, res: Response) => {
       return res.status(409).json({ error: 'Configuration file already exists' });
     } catch { /* file does not exist, proceed */ }
 
+    await fsp.mkdir(CONFIGS_DIR, { recursive: true });
     await fsp.writeFile(filepath, content);
     res.json({ message: 'Configuration uploaded successfully', filename: finalFilename });
   } catch (error: unknown) {
@@ -1621,6 +1645,13 @@ app.get('/api/operations/history', async (req: Request, res: Response) => {
 app.post('/api/operations/start', async (req: Request, res: Response) => {
   try {
     const { configFile, mirrorDestinationSubdir, optionalFlags } = req.body;
+    if (
+      typeof configFile !== 'string' ||
+      !CONFIG_FILENAME_PATTERN.test(configFile) ||
+      !/\.ya?ml$/i.test(configFile)
+    ) {
+      return res.status(400).json({ error: 'Invalid configuration filename' });
+    }
     const operationId = uuidv4();
     const configPath = path.join(CONFIGS_DIR, configFile);
 
@@ -1913,6 +1944,9 @@ app.post('/api/operations/:id/stop', requireUiRequestHeader, async (req: Request
 app.delete('/api/operations/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) {
+      return res.status(400).json({ error: 'Invalid operation ID' });
+    }
     const filename = `${id}.json`;
     const filepath = path.join(OPERATIONS_DIR, filename);
 
@@ -2114,28 +2148,28 @@ app.get('/api/registries', async (_req: Request, res: Response) => {
     }
     const content = await fsp.readFile(pullSecretPath, 'utf8');
     const pullSecret = JSON.parse(content);
-    const auths = pullSecret.auths || {};
+    const auths: Record<string, Record<string, string>> = pullSecret.auths || {};
 
     const nonRegistryHosts = ['cloud.openshift.com', 'sso.redhat.com'];
 
     const registries = Object.entries(auths)
       .filter(([registry]) => !nonRegistryHosts.includes(registry))
-      .map(([registry, authData]: [string, Record<string, string>]) => {
-      let username = '';
-      if (authData.auth) {
-        try {
-          const decoded = Buffer.from(authData.auth, 'base64').toString('utf8');
-          username = decoded.split(':')[0] || '';
-        } catch { /* invalid base64 */ }
-      }
-      const cached = registryVerificationCache[registry];
-      return {
-        registry,
-        username,
-        hasAuth: !!authData.auth,
-        status: cached?.status || 'not_verified',
-        error: cached?.error,
-      };
+      .map(([registry, authData]) => {
+        let username = '';
+        if (authData.auth) {
+          try {
+            const decoded = Buffer.from(authData.auth, 'base64').toString('utf8');
+            username = decoded.split(':')[0] || '';
+          } catch { /* invalid base64 */ }
+        }
+        const cached = registryVerificationCache[registry];
+        return {
+          registry,
+          username,
+          hasAuth: !!authData.auth,
+          status: cached?.status || 'not_verified',
+          error: cached?.error,
+        };
     });
 
     res.json({ registries });

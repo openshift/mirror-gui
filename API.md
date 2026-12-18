@@ -333,6 +333,8 @@ Upload a YAML configuration file.
 }
 ```
 
+**Error (400):** `Invalid filename` when `filename` contains anything other than letters, digits, spaces and `._()+-`, starts with a dot or space, or contains `..`. `.yaml` is appended if the name does not end with `.yaml` or `.yml`.
+
 **Error Response (File Already Exists):**
 ```json
 {
@@ -623,6 +625,8 @@ Start a new mirror operation.
   - If not provided or empty, defaults to `default`
   - Must be alphanumeric with dashes and underscores only (no slashes or special characters)
   - Examples: `default`, `odf`, `production`, `test-123`
+
+Configuration filenames must end in `.yaml` or `.yml` and may contain only letters, digits, spaces and `._()+-` (not starting with a dot or space). Other names are rejected with `400 Invalid configuration filename`.
 
 **Response:**
 ```json
