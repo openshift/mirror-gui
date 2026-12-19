@@ -1353,6 +1353,8 @@ const MirrorConfig: React.FC = () => {
     }
     setUploadFilename(file.name);
     setIsUploadLoading(true);
+    setParsedUpload(null);
+    setUploadedContent('');
     const reader = new FileReader();
     activeReadRef.current = reader;
     reader.onload = e => {

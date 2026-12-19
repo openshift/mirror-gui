@@ -1,4 +1,36 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+/**
+ * Hold every FileReader.readAsText call until the test calls releaseFileReads,
+ * so a test can act while a file read is still pending instead of racing a timer.
+ */
+async function holdFileReads(page: Page) {
+  await page.addInitScript(() => {
+    const pending: Array<{ reader: FileReader; start: () => void }> = [];
+    const original = FileReader.prototype.readAsText;
+    FileReader.prototype.readAsText = function (this: FileReader, blob: Blob) {
+      pending.push({ reader: this, start: () => original.call(this, blob) });
+    };
+    (window as any).__releaseFileReads = async () => {
+      await Promise.all(
+        pending.splice(0).map(
+          ({ reader, start }) =>
+            new Promise(resolve => {
+              reader.addEventListener('loadend', resolve, { once: true });
+              start();
+            }),
+        ),
+      );
+      // Let React render the state set by the onload/onerror handlers.
+      await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)));
+    };
+  });
+  await page.reload();
+}
+
+async function releaseFileReads(page: Page) {
+  await page.evaluate(() => (window as any).__releaseFileReads());
+}
 
 test.describe('Mirror Configuration', () => {
   test.beforeEach(async ({ page }) => {
@@ -191,22 +223,49 @@ mirror:
       packages:
         - name: alpha
 `;
-    // Delay file reads so the valid read is still pending when the bad pick happens.
-    await page.addInitScript(() => {
-      const original = FileReader.prototype.readAsText;
-      FileReader.prototype.readAsText = function (this: FileReader, blob: Blob) {
-        setTimeout(() => original.call(this, blob), 300);
-      };
-    });
-    await page.reload();
+    // Keep the valid read pending until after the bad pick is rejected.
+    await holdFileReads(page);
     await page.getByRole('tab', { name: /load configuration/i }).click();
     const input = page.locator('input[type="file"]');
     await input.setInputFiles({ name: 'ok.yaml', mimeType: 'text/yaml', buffer: Buffer.from(valid) });
     await input.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
-
     await expect(page.getByText('Please upload a YAML file (.yaml or .yml)')).toBeVisible({ timeout: 10000 });
-    await page.waitForTimeout(800);
+
+    // The stale valid read now completes; it must not bring back the summary or the Load action.
+    await releaseFileReads(page);
+    await expect(page.getByText('Please upload a YAML file (.yaml or .yml)')).toBeVisible();
     await expect(page.getByText('Valid ImageSetConfiguration detected')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /load into editor/i })).toBeDisabled();
+  });
+
+  test('picking a replacement YAML hides the previous summary and load action until it is read', async ({ page }) => {
+    const first = `apiVersion: mirror.openshift.io/v2alpha1
+kind: ImageSetConfiguration
+mirror:
+  operators:
+    - catalog: registry.redhat.io/redhat/redhat-operator-index:v4.20
+      packages:
+        - name: alpha
+`;
+    const second = `${first}        - name: beta\n`;
+    await holdFileReads(page);
+    await page.getByRole('tab', { name: /load configuration/i }).click();
+    const input = page.locator('input[type="file"]');
+    const summary = page.locator('.pf-v6-c-alert', { hasText: 'Valid ImageSetConfiguration detected' });
+    const loadButton = page.getByRole('button', { name: /load into editor/i });
+
+    await input.setInputFiles({ name: 'first.yaml', mimeType: 'text/yaml', buffer: Buffer.from(first) });
+    await releaseFileReads(page);
+    await expect(summary).toContainText('1 operator ·', { timeout: 10000 });
+    await expect(loadButton).toBeEnabled();
+
+    // While the replacement is pending, Load must not apply first.yaml under second.yaml's name.
+    await input.setInputFiles({ name: 'second.yaml', mimeType: 'text/yaml', buffer: Buffer.from(second) });
+    await expect(loadButton).toBeDisabled();
+    await expect(summary).toHaveCount(0);
+
+    await releaseFileReads(page);
+    await expect(summary).toContainText('2 operators ·', { timeout: 10000 });
+    await expect(loadButton).toBeEnabled();
   });
 });
