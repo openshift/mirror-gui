@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axios from 'axios';
 import YAML from 'yaml';
 import { useAlerts } from '../AlertContext';
 import YamlHighlighter from './YamlHighlighter';
+import { summarizeOperators, validateOperators } from '../operatorSummary';
 import {
   Alert,
   AlertVariant,
@@ -481,6 +482,8 @@ const MirrorConfig: React.FC = () => {
   const [parsedUpload, setParsedUpload] = useState<Record<string, any> | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [isUploadLoading, setIsUploadLoading] = useState(false);
+  // The read whose result may still update state; null when no read is current.
+  const activeReadRef = useRef<FileReader | null>(null);
 
   const [useDigestRef, setUseDigestRef] = useState(false);
 
@@ -495,6 +498,11 @@ const MirrorConfig: React.FC = () => {
   }, [availableCatalogs]);
 
   const hasAnyDigest = Object.keys(catalogDigestMap).length > 0;
+
+  const uploadOperatorSummary = useMemo(
+    () => summarizeOperators(parsedUpload?.mirror?.operators),
+    [parsedUpload],
+  );
 
   const digestValidationResults = useMemo(() => {
     if (!parsedUpload?.mirror?.operators) return [];
@@ -1294,6 +1302,8 @@ const MirrorConfig: React.FC = () => {
   };
 
   const resetUploadState = () => {
+    activeReadRef.current = null;
+    setIsUploadLoading(false);
     setUploadFilename('');
     setUploadedContent('');
     setParsedUpload(null);
@@ -1318,6 +1328,12 @@ const MirrorConfig: React.FC = () => {
         setParsedUpload(null);
         return;
       }
+      const operatorsError = validateOperators(parsed.mirror.operators);
+      if (operatorsError) {
+        setUploadError(operatorsError);
+        setParsedUpload(null);
+        return;
+      }
       setParsedUpload(parsed);
       setUploadError('');
     } catch (err: any) {
@@ -1329,16 +1345,30 @@ const MirrorConfig: React.FC = () => {
   const handleFileChange = (_: any, file: File) => {
     if (!file) return;
     if (!file.name.endsWith('.yaml') && !file.name.endsWith('.yml')) {
+      activeReadRef.current = null;
+      setIsUploadLoading(false);
       setUploadError('Please upload a YAML file (.yaml or .yml)');
+      setParsedUpload(null);
       return;
     }
     setUploadFilename(file.name);
     setIsUploadLoading(true);
+    setParsedUpload(null);
+    setUploadedContent('');
     const reader = new FileReader();
+    activeReadRef.current = reader;
     reader.onload = e => {
+      if (activeReadRef.current !== reader) return;
       const content = e.target?.result as string;
       setUploadedContent(content);
       parseYAMLContent(content);
+      setIsUploadLoading(false);
+    };
+    reader.onerror = () => {
+      if (activeReadRef.current !== reader) return;
+      setUploadedContent('');
+      setUploadError(`Failed to read ${file.name}: ${reader.error?.message ?? 'unknown error'}`);
+      setParsedUpload(null);
       setIsUploadLoading(false);
     };
     reader.readAsText(file);
@@ -1400,6 +1430,7 @@ const MirrorConfig: React.FC = () => {
 
     const errors = validateConfiguration(nextConfig);
     if (errors.length > 0) {
+      setFieldError('yaml-upload', `Cannot load configuration: ${errors.join('; ')}`);
       return;
     }
 
@@ -2234,19 +2265,30 @@ const MirrorConfig: React.FC = () => {
                     {parsedUpload.mirror?.platform?.channels && (
                       <DescriptionListGroup>
                         <DescriptionListTerm>Platform Channels</DescriptionListTerm>
-                        <DescriptionListDescription>{parsedUpload.mirror.platform.channels.length}</DescriptionListDescription>
+                        <DescriptionListDescription>{parsedUpload.mirror.platform.channels.length} {parsedUpload.mirror.platform.channels.length === 1 ? 'channel' : 'channels'}</DescriptionListDescription>
                       </DescriptionListGroup>
                     )}
                     {parsedUpload.mirror?.operators && (
                       <DescriptionListGroup>
                         <DescriptionListTerm>Operators</DescriptionListTerm>
-                        <DescriptionListDescription>{parsedUpload.mirror.operators.length}</DescriptionListDescription>
+                        <DescriptionListDescription>
+                          <div>
+                            {uploadOperatorSummary.operators} {uploadOperatorSummary.operators === 1 ? 'operator' : 'operators'}
+                            {' · '}{uploadOperatorSummary.channels} {uploadOperatorSummary.channels === 1 ? 'channel' : 'channels'}
+                            {' · '}{uploadOperatorSummary.catalogs.length} {uploadOperatorSummary.catalogs.length === 1 ? 'catalog' : 'catalogs'}
+                          </div>
+                          {uploadOperatorSummary.catalogs.length > 1 && uploadOperatorSummary.catalogs.map((c, i) => (
+                            <div key={`${c.catalog}-${i}`} className="pf-v6-u-font-size-sm pf-v6-u-text-color-subtle">
+                              {c.label}: {`${c.operators} ${c.operators === 1 ? 'operator' : 'operators'} · ${c.channels} ${c.channels === 1 ? 'channel' : 'channels'}`}
+                            </div>
+                          ))}
+                        </DescriptionListDescription>
                       </DescriptionListGroup>
                     )}
                     {parsedUpload.mirror?.additionalImages && (
                       <DescriptionListGroup>
                         <DescriptionListTerm>Additional Images</DescriptionListTerm>
-                        <DescriptionListDescription>{parsedUpload.mirror.additionalImages.length}</DescriptionListDescription>
+                        <DescriptionListDescription>{parsedUpload.mirror.additionalImages.length} {parsedUpload.mirror.additionalImages.length === 1 ? 'image' : 'images'}</DescriptionListDescription>
                       </DescriptionListGroup>
                     )}
                   </DescriptionList>
