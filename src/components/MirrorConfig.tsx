@@ -1430,6 +1430,7 @@ const MirrorConfig: React.FC = () => {
 
     const errors = validateConfiguration(nextConfig);
     if (errors.length > 0) {
+      setFieldError('yaml-upload', `Cannot load configuration: ${errors.join('; ')}`);
       return;
     }
 
@@ -2276,9 +2277,9 @@ const MirrorConfig: React.FC = () => {
                             {' · '}{uploadOperatorSummary.channels} {uploadOperatorSummary.channels === 1 ? 'channel' : 'channels'}
                             {' · '}{uploadOperatorSummary.catalogs.length} {uploadOperatorSummary.catalogs.length === 1 ? 'catalog' : 'catalogs'}
                           </div>
-                          {(uploadOperatorSummary.catalogs.length > 1 || uploadOperatorSummary.catalogs.some(c => c.isFullCatalog)) && uploadOperatorSummary.catalogs.map((c, i) => (
+                          {uploadOperatorSummary.catalogs.length > 1 && uploadOperatorSummary.catalogs.map((c, i) => (
                             <div key={`${c.catalog}-${i}`} className="pf-v6-u-font-size-sm pf-v6-u-text-color-subtle">
-                              {c.label}: {c.isFullCatalog ? 'full catalog' : `${c.operators} ${c.operators === 1 ? 'operator' : 'operators'} · ${c.channels} ${c.channels === 1 ? 'channel' : 'channels'}`}
+                              {c.label}: {`${c.operators} ${c.operators === 1 ? 'operator' : 'operators'} · ${c.channels} ${c.channels === 1 ? 'channel' : 'channels'}`}
                             </div>
                           ))}
                         </DescriptionListDescription>

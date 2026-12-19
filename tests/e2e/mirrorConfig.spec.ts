@@ -164,7 +164,7 @@ mirror:
     await expect(alert).not.toContainText('redhat-operator-index:v4.20:');
   });
 
-  test('uploaded YAML with a single full catalog is labeled as a full catalog', async ({ page }) => {
+  test('uploaded YAML with a catalog without packages is rejected because the editor cannot load it', async ({ page }) => {
     const yaml = `apiVersion: mirror.openshift.io/v2alpha1
 kind: ImageSetConfiguration
 mirror:
@@ -174,8 +174,28 @@ mirror:
     await page.getByRole('tab', { name: /load configuration/i }).click();
     await page.locator('input[type="file"]').setInputFiles({ name: 'full.yaml', mimeType: 'text/yaml', buffer: Buffer.from(yaml) });
 
-    const alert = page.locator('.pf-v6-c-alert', { hasText: 'Valid ImageSetConfiguration detected' });
-    await expect(alert).toContainText('redhat-operator-index:v4.20: full catalog', { timeout: 10000 });
+    await expect(
+      page.getByText('mirror.operators[0].packages must list at least one package (full catalogs are not supported)'),
+    ).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Valid ImageSetConfiguration detected')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /load into editor/i })).toBeDisabled();
+  });
+
+  test('load into editor shows why an accepted upload cannot be loaded', async ({ page }) => {
+    // Upload validation only checks the operators section; the editor also requires platform channel names.
+    const yaml = `apiVersion: mirror.openshift.io/v2alpha1
+kind: ImageSetConfiguration
+mirror:
+  platform:
+    channels:
+      - minVersion: 4.20.0
+`;
+    await page.getByRole('tab', { name: /load configuration/i }).click();
+    await page.locator('input[type="file"]').setInputFiles({ name: 'noname.yaml', mimeType: 'text/yaml', buffer: Buffer.from(yaml) });
+    await expect(page.getByText('Valid ImageSetConfiguration detected')).toBeVisible({ timeout: 10000 });
+
+    await page.getByRole('button', { name: /load into editor/i }).click();
+    await expect(page.getByText(/Cannot load configuration: .*Platform channel 1 must have a name/)).toBeVisible();
   });
 
   test('uploaded YAML with non-list channels is rejected', async ({ page }) => {

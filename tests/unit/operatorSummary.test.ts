@@ -20,7 +20,6 @@ describe('summarizeOperators', () => {
       label: 'redhat-operator-index:v4.20',
       operators: 3,
       channels: 3,
-      isFullCatalog: false,
     });
   });
 
@@ -34,10 +33,10 @@ describe('summarizeOperators', () => {
     expect(result.catalogs.map(c => c.label)).toEqual(['one:v1', 'two:v1']);
   });
 
-  it('flags a catalog without packages as full and counts 0 operators', () => {
+  it('counts 0 operators for a catalog without packages', () => {
     const result = summarizeOperators([{ catalog: 'r/full:v1', full: true }]);
     expect(result.operators).toBe(0);
-    expect(result.catalogs[0].isFullCatalog).toBe(true);
+    expect(result.catalogs[0]).toMatchObject({ operators: 0, channels: 0 });
   });
 
   it('returns zeros for non-array input', () => {
@@ -50,20 +49,26 @@ describe('summarizeOperators', () => {
   });
 });
 
-describe('summarizeOperators full catalogs', () => {
-  it('treats empty packages as a full catalog with zero counted operators and channels', () => {
+describe('summarizeOperators with empty packages', () => {
+  it('counts zero operators and channels for an empty packages list', () => {
     const result = summarizeOperators([{ catalog: 'r/one:v1', packages: [] }]);
-    expect(result.catalogs[0]).toMatchObject({ operators: 0, channels: 0, isFullCatalog: true });
+    expect(result.catalogs[0]).toMatchObject({ operators: 0, channels: 0 });
   });
 });
 
 describe('validateOperators', () => {
   const catalog = 'registry.redhat.io/redhat/redhat-operator-index:v4.20';
 
-  it('accepts absent operators and catalogs without packages (full catalog)', () => {
+  it('accepts an absent operators section', () => {
     expect(validateOperators(undefined)).toBeNull();
     expect(validateOperators(null)).toBeNull();
-    expect(validateOperators([{ catalog, full: true }])).toBeNull();
+  });
+
+  it('rejects catalogs without packages because the editor cannot load a full catalog', () => {
+    const fullCatalogError = /operators\[0\]\.packages must list at least one package \(full catalogs are not supported\)/;
+    expect(validateOperators([{ catalog, full: true }])).toMatch(fullCatalogError);
+    expect(validateOperators([{ catalog, packages: null }])).toMatch(fullCatalogError);
+    expect(validateOperators([{ catalog, packages: [] }])).toMatch(fullCatalogError);
   });
 
   it('accepts well-formed catalogs and packages', () => {
@@ -83,7 +88,7 @@ describe('validateOperators', () => {
     expect(validateOperators(['nope'])).toMatch(/must be a mapping/);
   });
 
-  it('rejects non-list packages so invalid input is not shown as a full catalog', () => {
+  it('rejects non-list packages with a list error, not the missing-packages error', () => {
     expect(validateOperators([{ catalog, packages: 'a' }])).toMatch(/packages must be a list/);
   });
 
@@ -104,13 +109,12 @@ describe('validateOperators', () => {
     ).toMatch(/packages\[0\]\.channels\[1\] must have a string name/);
   });
 
-  it('accepts null channels and null packages', () => {
+  it('accepts null channels', () => {
     expect(validateOperators([{ catalog, packages: [{ name: 'a', channels: null }] }])).toBeNull();
-    expect(validateOperators([{ catalog, packages: null }])).toBeNull();
   });
 
   it('reports the index of the failing catalog, not always 0', () => {
-    expect(validateOperators([{ catalog }, { catalog: 5 }])).toMatch(/operators\[1\]\.catalog/);
+    expect(validateOperators([{ catalog, packages: [{ name: 'a' }] }, { catalog: 5 }])).toMatch(/operators\[1\]\.catalog/);
   });
 
   it('rejects null, array and empty-name entries', () => {

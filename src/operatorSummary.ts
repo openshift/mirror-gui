@@ -4,8 +4,6 @@ export interface CatalogSummary {
   label: string;
   operators: number;
   channels: number;
-  /** True when the catalog has no explicit packages (oc-mirror mirrors all of it). */
-  isFullCatalog: boolean;
 }
 
 export interface OperatorSummary {
@@ -29,7 +27,6 @@ export function summarizeOperators(catalogEntries: unknown): OperatorSummary {
       label: catalog.split('/').pop() || catalog,
       operators: packages.length,
       channels: packages.reduce((sum, pkg) => sum + (Array.isArray(pkg?.channels) ? pkg.channels.length : 0), 0),
-      isFullCatalog: packages.length === 0,
     };
   });
   return {
@@ -45,7 +42,8 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 /**
  * Validates the shape of an uploaded `mirror.operators` section.
  * Returns an error message for the first problem found, or null when valid.
- * Absent (or null) `operators` and `packages` are valid: oc-mirror treats a catalog without packages as a full catalog.
+ * Absent (or null) `operators` is valid. Every catalog must list at least one package: oc-mirror would mirror a
+ * package-less catalog in full, but the editor cannot represent that, so such an upload could never be loaded.
  */
 export function validateOperators(catalogEntries: unknown): string | null {
   if (catalogEntries == null) return null;
@@ -56,8 +54,10 @@ export function validateOperators(catalogEntries: unknown): string | null {
     if (typeof entry.catalog !== 'string' || entry.catalog === '') {
       return `Invalid YAML: ${where}.catalog must be a non-empty string`;
     }
-    if (entry.packages == null) continue;
-    if (!Array.isArray(entry.packages)) return `Invalid YAML: ${where}.packages must be a list`;
+    if (entry.packages != null && !Array.isArray(entry.packages)) return `Invalid YAML: ${where}.packages must be a list`;
+    if (!Array.isArray(entry.packages) || entry.packages.length === 0) {
+      return `Invalid YAML: ${where}.packages must list at least one package (full catalogs are not supported)`;
+    }
     for (const [j, pkg] of entry.packages.entries()) {
       if (!isPlainObject(pkg) || typeof pkg.name !== 'string' || pkg.name === '') {
         return `Invalid YAML: ${where}.packages[${j}] must have a string name`;
